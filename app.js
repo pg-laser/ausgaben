@@ -26,6 +26,7 @@ const COLORS = [
 const ICONS = ['🏠', '💡', '💧', '🗑️', '🧹', '🔧', '🌳', '🚿', '🛒', '🥖', '🍽️', '☕', '🍺', '🛍️', '🧴', '💊',
   '🏥', '👕', '👶', '🧸', '🏫', '🎒', '🚗', '⛽', '🚌', '✈️', '🎮', '🎬', '🎵', '🏋️', '📚', '🎁', '💇', '🐶',
   '📱', '🌐', '🛡️', '🏦', '🔌', '❤️', '⭐', '💰', '📦', '🧾'];
+const APP_VERSION = 'v11';
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const ACCOUNT_TYPES = { giro: 'Girokonto', tagesgeld: 'Tagesgeld', depot: 'Depot', bargeld: 'Bargeld' };
 const METHOD_LABELS = { card: 'Karte', cash: 'Bar', transfer: 'Überweisung' };
@@ -336,6 +337,7 @@ function segsOf(entries, kind) {
       return {
         name: c ? c.name : 'Ohne Kategorie',
         color: c ? c.color : '#9E9E9E',
+        icon: c ? c.icon || null : null,
         cents,
         budget: c && c.budget ? c.budget : null,
       };
@@ -457,13 +459,12 @@ function viewOverview() {
 
   return el('div', {},
     monthNav(),
-    el('div', { class: 'card' },
-      el('div', { class: 'bar-label' }, el('span', {}, 'Einnahmen'), el('strong', {}, money(incT))),
-      bar(inc, max),
-      el('div', { class: 'bar-label' }, el('span', {}, 'Ausgaben'), el('strong', {}, money(expT))),
-      bar(exp, max),
-      el('div', { class: 'tip' }, tipText || 'Tippe auf ein Segment, um den Betrag zu sehen.'),
-      el('div', { class: 'rest ' + (rest >= 0 ? 'pos' : 'neg') }, `Übrig: ${money(rest)}`)),
+    el('div', { class: 'card summary' },
+      el('div', { class: 'sum-row' }, el('span', {}, 'Einnahmen'), el('strong', {}, money(incT))),
+      el('div', { class: 'gbar' }, el('div', { class: 'gbar-in', style: { width: (incT / max * 100) + '%' } })),
+      el('div', { class: 'sum-row' }, el('span', {}, 'Ausgaben'), el('strong', {}, money(expT))),
+      el('div', { class: 'gbar' }, el('div', { class: 'gbar-out', style: { width: (expT / max * 100) + '%' } })),
+      el('div', { class: 'rest-pill ' + (rest >= 0 ? 'pos' : 'neg') }, `Übrig: ${money(rest)}`)),
     el('div', { class: 'big' }, money(expT)),
     el('div', { class: 'muted' }, 'Ausgaben in diesem Monat'),
     ...exp.map(s => catRow(s, expT)),
@@ -510,7 +511,7 @@ function catRow(seg, total) {
       `${money(seg.cents)} von ${money(seg.budget)}` + (over ? ' · überschritten' : ''));
   }
   return el('div', { class: 'cat' },
-    el('div', { class: 'circle', style: { background: seg.color } }, seg.name.charAt(0).toUpperCase()),
+    el('div', { class: 'cat-ico', style: { background: seg.color + '22', color: seg.color } }, seg.icon || seg.name.charAt(0).toUpperCase()),
     el('div', { class: 'grow' },
       el('div', { class: 'between' }, el('span', {}, seg.name), el('span', {}, money(seg.cents))),
       el('div', { class: 'progress' }, el('div', {
@@ -897,6 +898,10 @@ function viewSettings() {
 
   return el('div', {},
     el('h2', {}, 'Einstellungen'),
+    el('p', { class: 'muted small' }, `App-Version ${APP_VERSION} · Synchronisation: ${syncMsg}`),
+    el('div', { class: 'row-buttons' },
+      el('button', { onclick: () => { tab = 'fixed'; render(); window.scrollTo(0, 0); } }, 'Fixkosten'),
+      el('button', { onclick: () => { tab = 'accounts'; render(); window.scrollTo(0, 0); } }, 'Konten')),
     el('h3', {}, 'Kategorien und Einnahmequellen'),
     el('button', { class: 'primary wide', onclick: () => openCategoryDialog(null) }, 'Neue Kategorie oder Einnahmequelle'),
     ...sorted.map(c => {
@@ -1004,8 +1009,8 @@ function render() {
   const node = views[tab]();
   const banner = tab === 'overview' ? reminderNode() : null;
   main.replaceChildren(...(banner ? [banner, node] : [node]));
-  document.querySelectorAll('nav button, .gear').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  document.getElementById('fab').hidden = !['overview', 'history', 'fixed'].includes(tab);
+  document.querySelectorAll('nav button[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.getElementById('fab').hidden = true;
 }
 
 // ---------- Dialoge ----------
@@ -1702,13 +1707,16 @@ const csvInput = el('input', { type: 'file', accept: '.csv,text/csv', hidden: tr
 function init() {
   try { applyTheme(localStorage.getItem(THEME_KEY) || 'auto'); } catch (e) { /* Standard */ }
 
-  document.querySelectorAll('nav button, .gear').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('nav button[data-tab]').forEach(b => b.addEventListener('click', () => {
     tab = b.dataset.tab;
     tipText = '';
     render();
     window.scrollTo(0, 0);
   }));
   document.getElementById('fab').addEventListener('click', () => {
+    openEntryDialog(null, tab === 'fixed');
+  });
+  document.getElementById('navadd').addEventListener('click', () => {
     openEntryDialog(null, tab === 'fixed');
   });
   document.body.append(restoreInput, csvInput);
