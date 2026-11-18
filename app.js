@@ -23,10 +23,11 @@ const COLORS = [
   '#A1887F', '#8D6E63', '#795548', '#5D4037', '#3E2723',
   '#90A4AE', '#78909C', '#607D8B', '#455A64', '#263238',
 ];
+const ACCOUNT_COLORS = ['#26A69A', '#42A5F5', '#AB47BC', '#66BB6A', '#EF5350', '#5C6BC0', '#8D6E63', '#29B6F6'];
 const ICONS = ['🏠', '💡', '💧', '🗑️', '🧹', '🔧', '🌳', '🚿', '🛒', '🥖', '🍽️', '☕', '🍺', '🛍️', '🧴', '💊',
   '🏥', '👕', '👶', '🧸', '🏫', '🎒', '🚗', '⛽', '🚌', '✈️', '🎮', '🎬', '🎵', '🏋️', '📚', '🎁', '💇', '🐶',
   '📱', '🌐', '🛡️', '🏦', '🔌', '❤️', '⭐', '💰', '📦', '🧾'];
-const APP_VERSION = 'v11';
+const APP_VERSION = 'v12';
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const ACCOUNT_TYPES = { giro: 'Girokonto', tagesgeld: 'Tagesgeld', depot: 'Depot', bargeld: 'Bargeld' };
 const METHOD_LABELS = { card: 'Karte', cash: 'Bar', transfer: 'Überweisung' };
@@ -297,6 +298,8 @@ function monthsBetween(a, b) {
 let currentYm = todayYm();
 let tab = 'overview';
 let tipText = '';
+let statsView = 'wealth';
+let historyMode = 'all';
 let suppressClick = false;
 
 /** Euro-Eingabe in Cent, nur positive Beträge. „12,50“ und „12.50“ sind erlaubt. */
@@ -315,12 +318,28 @@ function parseEuro(text) {
 }
 
 /** Alle Buchungen eines Monats. Fixkosten erscheinen zwischen Start- und Endmonat. */
+/** Fällt eine Fixkosten-Buchung in diesen Monat? Ohne Rhythmus = monatlich. slot: Monat im Quartal (1-3) oder Monat im Jahr (1-12). */
+function recurringDue(r, ym) {
+  if (r.startYm > ym || (r.endYm && ym > r.endYm)) return false;
+  const m = Number(ym.slice(5));
+  if (r.interval === 'quarterly') return (m - 1) % 3 === ((r.slot || 1) - 1);
+  if (r.interval === 'yearly') return m === (r.slot || 1);
+  return true;
+}
+
+function rhythmLabel(r) {
+  const day = `am ${r.day}.`;
+  if (r.interval === 'quarterly') return `quartalsweise, ${r.slot || 1}. Monat im Quartal ${day}`;
+  if (r.interval === 'yearly') return `jährlich im ${MONTHS[(r.slot || 1) - 1]} ${day}`;
+  return `jeden Monat ${day}`;
+}
+
 function monthEntries(ym) {
   const tx = live('entries')
     .filter(e => ymOf(e) === ym)
     .map(e => ({ id: e.id, fixed: false, kind: e.kind, amount: e.amount, categoryId: e.categoryId, note: e.note, date: e.date, method: e.method }));
   const fixed = live('recurring')
-    .filter(r => r.startYm <= ym && (!r.endYm || ym <= r.endYm))
+    .filter(r => recurringDue(r, ym))
     .map(r => ({ id: r.id, fixed: true, kind: r.kind, amount: r.amount, categoryId: r.categoryId, note: r.note, date: dateIn(ym, r.day), method: r.method }));
   return [...tx, ...fixed].sort((a, b) => b.date.localeCompare(a.date));
 }
@@ -335,6 +354,7 @@ function segsOf(entries, kind) {
     .map(([id, cents]) => {
       const c = catById(id);
       return {
+        id,
         name: c ? c.name : 'Ohne Kategorie',
         color: c ? c.color : '#9E9E9E',
         icon: c ? c.icon || null : null,
@@ -446,6 +466,142 @@ function segControl(options, value, onChange) {
   return el('div', { class: 'seg' }, ...btns);
 }
 
+
+// ---------- Hilfen: Diagramme, Popups ----------
+
+const monthLabel = ym => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
+
+function svgEl(tag, attrs, ...children) {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, String(v));
+  for (const c of children) n.append(c);
+  return n;
+}
+
+/** Donut aus Positionen mit cents und color. */
+function donutSvg(items, total) {
+  const R = 15.9155;
+  let acc = 0;
+  const parts = items.filter(i => i.cents > 0).map(i => {
+    const pct = i.cents / total * 100;
+    const c = svgEl('circle', {
+      cx: 21, cy: 21, r: R, fill: 'none', stroke: i.color, 'stroke-width': 6,
+      'stroke-dasharray': `${pct} ${100 - pct}`, 'stroke-dashoffset': 25 - acc,
+    });
+    acc += pct;
+    return c;
+  });
+  return svgEl('svg', { viewBox: '0 0 42 42', class: 'donut' },
+    svgEl('circle', { cx: 21, cy: 21, r: R, fill: 'none', stroke: 'var(--line)', 'stroke-width': 6 }),
+    ...parts);
+}
+
+/** Popup mit Donut und Liste. items: { label, cents, color, onClick? } */
+function showBreakdown(title, items) {
+  const total = sum(items);
+  const dlg = el('dialog', { class: 'sheet wide sheet-scroll' },
+    el('h2', {}, title),
+    el('div', { class: 'big-small' }, money(total)),
+    total > 0 ? donutSvg(items, total) : el('p', { class: 'muted' }, 'Keine Buchungen in diesem Monat.'),
+    el('div', { class: 'breakdown' }, ...items.filter(i => i.cents > 0).map(i => el('button', {
+      type: 'button', class: 'brow',
+      onclick: () => { if (i.onClick) { dlg.close(); i.onClick(); } },
+    },
+      el('span', { class: 'dot', style: { background: i.color } }),
+      el('span', { class: 'grow brow-label' }, i.label),
+      el('span', { class: 'muted small' }, Math.round(i.cents / total * 100) + ' %'),
+      el('strong', {}, money(i.cents))))),
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', onclick: () => dlg.close() }, 'Schließen')));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+/** Einnahmen oder Ausgaben aufgeschlüsselt nach Kategorie. */
+function openBreakdown(kind, segs, label) {
+  showBreakdown(`${label} · ${monthLabel(currentYm)}`, segs.map((s, i) => ({
+    label: s.name, cents: s.cents, color: s.color,
+    onClick: () => openPostings(kind, s.id, s.name, s.color),
+  })));
+}
+
+/** Welche Posten bilden die Summe einer Kategorie? */
+function openPostings(kind, catId, name, color) {
+  const groups = new Map();
+  for (const e of monthEntries(currentYm)) {
+    if (e.kind !== kind || e.categoryId !== catId) continue;
+    const key = (e.note || (e.fixed ? 'Fixkosten' : 'ohne Notiz')).slice(0, 60);
+    groups.set(key, (groups.get(key) || 0) + e.amount);
+  }
+  const items = [...groups].map(([label, cents], i) => ({
+    label, cents, color: i === 0 ? color : COLORS[(i * 3) % COLORS.length],
+  })).sort((x, y) => y.cents - x.cents);
+  showBreakdown(`${name} · ${monthLabel(currentYm)}`, items);
+}
+
+function balanceAt(accountId, ym) {
+  const b = live('balances')
+    .filter(x => x.accountId === accountId && x.ym <= ym)
+    .sort((x, y) => y.ym.localeCompare(x.ym))[0];
+  return b ? b.amount : null;
+}
+
+/** Liniendiagramm über mehrere Monate. series: { name, color, main?, values[] (Cent oder null) } */
+function lineChart(months, series) {
+  const W = 320, H = 170, PL = 6, PR = 6, PT = 10, PB = 22;
+  const vals = series.flatMap(s => s.values.filter(v => v !== null));
+  if (!vals.length) return el('p', { class: 'muted' }, 'Noch keine Kontostände erfasst.');
+  const lo = Math.min(0, ...vals);
+  let hi = Math.max(0, ...vals);
+  if (hi === lo) hi = lo + 1;
+  const x = i => PL + (months.length === 1 ? (W - PL - PR) / 2 : i * (W - PL - PR) / (months.length - 1));
+  const y = v => PT + (1 - (v - lo) / (hi - lo)) * (H - PT - PB);
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'linechart' });
+  svg.append(svgEl('line', { x1: PL, x2: W - PR, y1: y(0), y2: y(0), class: 'lc-zero' }));
+  for (const s of series) {
+    let d = '';
+    s.values.forEach((v, i) => {
+      if (v === null) return;
+      d += (d ? ' L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1);
+    });
+    if (d) svg.append(svgEl('path', {
+      d, fill: 'none', stroke: s.color, 'stroke-width': s.main ? 3 : 2,
+      'stroke-linejoin': 'round', 'stroke-linecap': 'round',
+    }));
+  }
+  const last = months.length - 1;
+  [[0, 'start'], [Math.floor(last / 2), 'middle'], [last, 'end']].forEach(([i, anchor]) => {
+    svg.append(svgEl('text', { x: x(i), y: H - 6, 'text-anchor': anchor, class: 'lc-label' }, shortYm(months[i])));
+  });
+  return svg;
+}
+
+function seriesLegend(series) {
+  return el('div', { class: 'breakdown' }, ...series.map(s => {
+    const last = [...s.values].reverse().find(v => v !== null);
+    return el('div', { class: 'brow' },
+      el('span', { class: 'dot', style: { background: s.color } }),
+      el('span', { class: 'grow brow-label' }, s.name),
+      el('strong', {}, last === undefined ? '–' : money(last)));
+  }));
+}
+
+function dayLabel(date) {
+  return new Date(date + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' });
+}
+
+/** Summe mit Vorzeichen: Einnahmen +, Ausgaben −, Umbuchungen 0. */
+function sumSigned(list) {
+  return list.reduce((s, e) => s + (e.kind === 'income' ? e.amount : e.kind === 'transfer' ? 0 : -e.amount), 0);
+}
+
+function dayHead(label, signed) {
+  return el('div', { class: 'day-head' },
+    el('span', {}, label),
+    el('span', { class: signed >= 0 ? 'pos' : 'neg' }, (signed >= 0 ? '+' : '−') + money(Math.abs(signed))));
+}
+
 // ---------- Übersicht ----------
 
 function viewOverview() {
@@ -456,18 +612,21 @@ function viewOverview() {
   const expT = sum(exp);
   const rest = incT - expT;
   const max = Math.max(incT, expT, 1);
+  const topCat = exp.length ? Math.max(...exp.map(s => s.cents)) : 1;
 
   return el('div', {},
     monthNav(),
     el('div', { class: 'card summary' },
-      el('div', { class: 'sum-row' }, el('span', {}, 'Einnahmen'), el('strong', {}, money(incT))),
+      el('div', { class: 'sum-row tap', onclick: () => openBreakdown('expense', inc, 'Einnahmen') },
+        el('span', {}, 'Einnahmen'), el('strong', {}, money(incT))),
       el('div', { class: 'gbar' }, el('div', { class: 'gbar-in', style: { width: (incT / max * 100) + '%' } })),
-      el('div', { class: 'sum-row' }, el('span', {}, 'Ausgaben'), el('strong', {}, money(expT))),
+      el('div', { class: 'sum-row tap', onclick: () => openBreakdown('expense', exp, 'Ausgaben') },
+        el('span', {}, 'Ausgaben'), el('strong', {}, money(expT))),
       el('div', { class: 'gbar' }, el('div', { class: 'gbar-out', style: { width: (expT / max * 100) + '%' } })),
       el('div', { class: 'rest-pill ' + (rest >= 0 ? 'pos' : 'neg') }, `Übrig: ${money(rest)}`)),
-    el('div', { class: 'big' }, money(expT)),
+    el('div', { class: 'big tap', onclick: () => openBreakdown('expense', exp, 'Ausgaben') }, money(expT)),
     el('div', { class: 'muted' }, 'Ausgaben in diesem Monat'),
-    ...exp.map(s => catRow(s, expT)),
+    ...exp.map(s => catRow(s, topCat, () => openPostings('expense', s.id, s.name, s.color))),
     exp.length ? null : el('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Monat.'));
 }
 
@@ -499,7 +658,7 @@ function legend(title, segs) {
       el('span', {}, money(s.cents)))));
 }
 
-function catRow(seg, total) {
+function catRow(seg, total, onTap) {
   const pct = total ? (seg.cents / total) * 100 : 0;
   let progressPct = pct;
   let budgetLine = null;
@@ -510,7 +669,7 @@ function catRow(seg, total) {
     budgetLine = el('div', { class: over ? 'small neg' : 'muted small' },
       `${money(seg.cents)} von ${money(seg.budget)}` + (over ? ' · überschritten' : ''));
   }
-  return el('div', { class: 'cat' },
+  return el('div', { class: 'cat tap', onclick: onTap },
     el('div', { class: 'cat-ico', style: { background: seg.color + '22', color: seg.color } }, seg.icon || seg.name.charAt(0).toUpperCase()),
     el('div', { class: 'grow' },
       el('div', { class: 'between' }, el('span', {}, seg.name), el('span', {}, money(seg.cents))),
@@ -528,19 +687,42 @@ function viewHistory() {
     el('option', { value: '' }, 'Alle Kategorien'),
     ...live('categories').map(c => el('option', { value: c.id }, c.name)));
   const list = el('div', {});
+  const modeBox = segControl([['all', 'Alles'], ['fixed', 'Fixkosten'], ['expense', 'Ausgaben'], ['income', 'Einnahmen']],
+    historyMode, v => { historyMode = v; draw(); });
 
   function draw() {
     const term = q.value.trim().toLowerCase();
     const catId = catSel.value;
     const entries = monthEntries(currentYm).filter(e => {
+      if (historyMode === 'fixed' && !e.fixed) return false;
+      if (historyMode === 'expense' && e.kind !== 'expense') return false;
+      if (historyMode === 'income' && e.kind !== 'income') return false;
       if (catId && e.categoryId !== catId) return false;
       if (!term) return true;
       const c = catById(e.categoryId);
       return (e.note || '').toLowerCase().includes(term) || (c && c.name.toLowerCase().includes(term));
     });
-    list.replaceChildren(...(entries.length
-      ? entries.map(e => entryRow(e))
-      : [el('p', { class: 'muted' }, 'Keine Einträge gefunden.')]));
+    // Im Modus "Alles" und "Fixkosten" stehen die Fixkosten oben, darunter chronologisch
+    const fixedSection = historyMode === 'all' || historyMode === 'fixed';
+    const fixedList = fixedSection ? entries.filter(e => e.fixed) : [];
+    const regular = fixedSection ? entries.filter(e => !e.fixed) : entries;
+
+    const children = [];
+    if (fixedList.length) {
+      children.push(dayHead('Fixkosten', sumSigned(fixedList)));
+      children.push(...fixedList.map(e => entryRow(e, true)));
+    }
+    const byDay = new Map();
+    for (const e of regular) {
+      if (!byDay.has(e.date)) byDay.set(e.date, []);
+      byDay.get(e.date).push(e);
+    }
+    for (const [date, group] of byDay) {
+      children.push(dayHead(dayLabel(date), sumSigned(group)));
+      children.push(...group.map(e => entryRow(e, true)));
+    }
+    if (!entries.length) children.push(el('p', { class: 'muted' }, 'Keine Einträge gefunden.'));
+    list.replaceChildren(...children);
   }
   q.addEventListener('input', draw);
   catSel.addEventListener('change', draw);
@@ -548,16 +730,17 @@ function viewHistory() {
 
   return el('div', {},
     monthNav(),
+    modeBox,
     el('div', { class: 'filters' }, q, catSel),
     list);
 }
 
-function entryRow(e) {
+function entryRow(e, dense) {
   const cat = catById(e.categoryId);
   const [, m, d] = e.date.split('-');
   const isTransfer = e.kind === 'transfer';
   const details = [
-    `${d}.${m}.`,
+    dense ? null : `${d}.${m}.`,
     e.fixed ? 'Fixkosten' : null,
     e.method ? METHOD_LABELS[e.method] : null,
     e.note || null,
@@ -575,7 +758,7 @@ function entryRow(e) {
       el('div', { class: 'muted small' }, details)),
     el('div', { class: cls }, sign + money(e.amount)),
     el('button', {
-      class: 'icon', 'aria-label': 'Löschen',
+      class: 'icon trash', 'aria-label': 'Löschen',
       onclick: ev => {
         ev.stopPropagation();
         if (confirm(e.fixed ? 'Diese Fixkosten dauerhaft entfernen?' : 'Eintrag löschen?')) remove(table, e.id);
@@ -598,7 +781,7 @@ function viewFixed() {
   return el('div', {},
     el('h2', {}, 'Fixe Buchungen'),
     el('p', { class: 'muted small' },
-      'Erscheinen jeden Monat automatisch. Mit dem + unten legst du neue an. Tippen zum Bearbeiten. „Letzter Monat“ beendet ein Abo, ohne alte Monate zu löschen.'),
+      'Erscheinen automatisch, monatlich, quartalsweise oder jährlich. Mit dem + unten legst du neue an. Tippen zum Bearbeiten. „Letzter Monat“ beendet ein Abo, ohne alte Monate zu löschen.'),
     live('recurring').length ? null : el('p', {}, 'Noch keine Fixkosten angelegt.'),
     ...live('recurring').map(r => {
       const cat = catById(r.categoryId);
@@ -614,10 +797,10 @@ function viewFixed() {
         el('div', { class: 'grow' },
           el('div', { class: 'row-title' }, cat ? cat.name : 'Ohne Kategorie'),
           el('div', { class: 'muted small' },
-            `${inc ? 'Einnahme' : 'Ausgabe'} · jeden Monat am ${r.day}. · ${period}` + (r.note ? ` · ${r.note}` : ''))),
+            `${inc ? 'Einnahme' : 'Ausgabe'} · ${rhythmLabel(r)} · ${period}` + (r.note ? ` · ${r.note}` : ''))),
         el('div', { class: inc ? 'pos' : 'neg' }, (inc ? '+' : '−') + money(r.amount)),
         el('button', {
-          class: 'icon', 'aria-label': 'Fixkosten löschen',
+          class: 'icon trash', 'aria-label': 'Fixkosten löschen',
           onclick: ev => {
             ev.stopPropagation();
             if (confirm('Diese Fixkosten dauerhaft entfernen?')) remove('recurring', r.id);
@@ -656,7 +839,7 @@ function viewAccounts() {
           ACCOUNT_TYPES[a.type] + (a.iban ? ' · ····' + a.iban.slice(-4) : ''))),
       input,
       el('button', {
-        class: 'icon', 'aria-label': 'Konto löschen',
+        class: 'icon trash', 'aria-label': 'Konto löschen',
         onclick: () => {
           if (confirm(`„${a.name}“ löschen? Die Buchungen bleiben erhalten.`)) remove('accounts', a.id);
         },
@@ -769,7 +952,7 @@ function statementsSection() {
         onclick: () => showStatement(st),
       }, '👁'),
       el('button', {
-        class: 'icon', 'aria-label': 'Auszug löschen',
+        class: 'icon trash', 'aria-label': 'Auszug löschen',
         onclick: () => {
           if (!confirm('Diesen Kontoauszug aus dem Archiv löschen? Die Buchungen bleiben erhalten.')) return;
           statements = statements.filter(x => x.id !== st.id);
@@ -822,41 +1005,50 @@ function openAccountDialog() {
 
 function viewStats() {
   const months = monthsBetween(addMonths(currentYm, -11), currentYm);
+  const body = statsView === 'wealth' ? statsWealth(months)
+    : statsView === 'month' ? statsMonth(months)
+    : statsView === 'cat' ? statsCategories()
+    : statsLoan(months);
+  return el('div', {},
+    monthNav(),
+    segControl([['wealth', 'Vermögen'], ['month', 'Monat'], ['cat', 'Kategorien'], ['loan', 'Kredit']], statsView, v => {
+      statsView = v;
+      render();
+    }),
+    body);
+}
+
+function statsWealth(months) {
+  const nw = netWorth(currentYm);
+  const accounts = live('accounts');
+  const netSeries = { name: 'Netto-Vermögen', color: '#26A69A', main: true, values: months.map(ym => netWorth(ym).net) };
+  const accSeries = accounts.map((a, i) => ({
+    name: a.name + (a.type === 'bargeld' ? ' (Bargeld)' : ''),
+    color: ACCOUNT_COLORS[i % ACCOUNT_COLORS.length],
+    values: months.map(ym => balanceAt(a.id, ym)),
+  }));
+  const totalSeries = { name: 'Summe Konten und Bargeld', color: '#FFB300', main: true, values: months.map(ym => netWorth(ym).assets) };
+  return el('div', {},
+    el('div', { class: 'card' },
+      el('div', { class: 'big-small' }, money(nw.net)),
+      el('div', { class: 'muted small' }, `Konten und Depots ${money(nw.assets)} · Restschuld ${money(nw.debt)}`)),
+    el('h3', {}, 'Vermögensverlauf'),
+    lineChart(months, [netSeries]),
+    el('h3', {}, 'Einzelkonten'),
+    lineChart(months, [...accSeries, totalSeries]),
+    seriesLegend([...accSeries, totalSeries]),
+    nw.missing.length ? el('p', { class: 'muted small' }, 'Fehlt noch für diesen Monat: ' + nw.missing.map(x => x.name).join(', ')) : null);
+}
+
+function statsMonth(months) {
   const data = months.map(ym => {
     const e = monthEntries(ym);
     const inc = sum(segsOf(e, 'income'));
     const exp = sum(segsOf(e, 'expense'));
-    const loan = live('loans').find(l => l.ym === ym);
-    return { ym, inc, exp, rest: inc - exp, net: netWorth(ym).net, loan };
+    return { ym, inc, exp, rest: inc - exp };
   });
-
-  const maxNet = Math.max(1, ...data.map(d => Math.abs(d.net)));
   const maxExp = Math.max(1, ...data.map(d => Math.max(d.inc, d.exp)));
-  const nw = netWorth(currentYm);
-
-  // Ausgaben nach Kategorie im laufenden Jahr
-  const year = currentYm.slice(0, 4);
-  const yearEntries = [];
-  for (const e of live('entries')) if (ymOf(e).startsWith(year)) yearEntries.push({ ...e, amount: e.amount });
-  for (const r of live('recurring')) {
-    for (const ym of monthsBetween(r.startYm, year + '-12')) {
-      if (!ym.startsWith(year)) continue;
-      if (r.endYm && ym > r.endYm) break;
-      yearEntries.push({ kind: r.kind, amount: r.amount, categoryId: r.categoryId });
-    }
-  }
-  const yearCats = segsOf(yearEntries, 'expense');
-  const yearSum = sum(yearCats);
-
   return el('div', {},
-    monthNav(),
-    el('h3', {}, 'Vermögen'),
-    el('div', { class: 'card' },
-      el('div', { class: 'big-small' }, money(nw.net)),
-      el('div', { class: 'muted small' }, `Konten und Depots ${money(nw.assets)} · Restschuld ${money(nw.debt)}`)),
-    el('h3', {}, 'Vermögensverlauf, 12 Monate'),
-    ...data.map(d => statRow(shortYm(d.ym), money(d.net), Math.abs(d.net) / maxNet * 100, d.net >= 0 ? INCOME_COLOR : EXPENSE_COLOR)),
-    el('h3', {}, 'Einnahmen und Ausgaben, 12 Monate'),
     ...data.map(d => el('div', { class: 'stat-block' },
       el('div', { class: 'stat-head' },
         el('span', {}, shortYm(d.ym)),
@@ -867,18 +1059,37 @@ function viewStats() {
     ...data.map(d => {
       const rate = d.inc > 0 ? Math.round(d.rest / d.inc * 100) : null;
       return statRow(shortYm(d.ym), rate === null ? 'keine Einnahmen' : `${rate} %`, rate === null ? 0 : Math.max(0, rate), rate !== null && rate >= 0 ? INCOME_COLOR : EXPENSE_COLOR);
-    }),
-    el('h3', {}, 'Kredit: Zinsen und Tilgung'),
-    ...data.filter(d => d.loan).map(d => statRow(
-      shortYm(d.ym),
-      `Z ${money(d.loan.zins)} · T ${money(d.loan.tilg)}`,
-      d.loan.zins / d.loan.rate * 100,
-      '#8D6E63')),
-    data.some(d => d.loan) ? el('p', { class: 'muted small' }, 'Balken: Zinsanteil an der Rate. Der Rest ist Tilgung.') : null,
+    }));
+}
+
+function statsCategories() {
+  const year = currentYm.slice(0, 4);
+  const yearEntries = [];
+  for (const e of live('entries')) if (ymOf(e).startsWith(year)) yearEntries.push(e);
+  for (const r of live('recurring')) {
+    for (const ym of monthsBetween(year + '-01', year + '-12')) {
+      if (recurringDue(r, ym)) yearEntries.push({ kind: r.kind, amount: r.amount, categoryId: r.categoryId });
+    }
+  }
+  const cats = segsOf(yearEntries, 'expense');
+  const total = sum(cats);
+  return el('div', {},
     el('h3', {}, `Ausgaben nach Kategorie, ${year}`),
-    yearCats.length
-      ? yearCats.map(c => statRow(c.name, money(c.cents), yearSum ? c.cents / yearSum * 100 : 0, c.color))
+    cats.length
+      ? cats.map(c => statRow(c.name, money(c.cents), total ? c.cents / total * 100 : 0, c.color))
       : el('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Jahr.'));
+}
+
+function statsLoan(months) {
+  const withLoan = months.map(ym => ({ ym, loan: live('loans').find(l => l.ym === ym) })).filter(d => d.loan);
+  return el('div', {},
+    withLoan.length
+      ? el('div', {},
+        el('h3', {}, 'Zinsen und Tilgung je Rate'),
+        ...withLoan.map(d => statRow(shortYm(d.ym), `Z ${money(d.loan.zins)} · T ${money(d.loan.tilg)}`, d.loan.zins / d.loan.rate * 100, '#8D6E63')),
+        el('p', { class: 'muted small' }, 'Balken: Zinsanteil an der Rate. Der Rest ist Tilgung.'))
+      : el('p', { class: 'muted' }, 'Noch keine Kreditdaten im Zeitraum.'),
+    loanSection());
 }
 
 function statRow(label, value, pct, color) {
@@ -891,18 +1102,48 @@ function statRow(label, value, pct, color) {
 
 // ---------- Einstellungen ----------
 
-function viewSettings() {
-  const sorted = [...live('categories')].sort((a, b) =>
-    a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name, 'de'));
-  const rules = live('rules');
+function goTab(t) {
+  tab = t;
+  render();
+  window.scrollTo(0, 0);
+}
 
+function tile(title, sub, build) {
+  return el('button', { class: 'tile', onclick: () => openSheet(title, build()) },
+    el('div', { class: 'row-title' }, title),
+    el('div', { class: 'muted small' }, sub));
+}
+
+function openSheet(title, node) {
+  const dlg = el('dialog', { class: 'sheet wide sheet-scroll' },
+    el('h2', {}, title),
+    node,
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', onclick: () => dlg.close() }, 'Schließen')));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+function viewSettings() {
   return el('div', {},
     el('h2', {}, 'Einstellungen'),
     el('p', { class: 'muted small' }, `App-Version ${APP_VERSION} · Synchronisation: ${syncMsg}`),
     el('div', { class: 'row-buttons' },
-      el('button', { onclick: () => { tab = 'fixed'; render(); window.scrollTo(0, 0); } }, 'Fixkosten'),
-      el('button', { onclick: () => { tab = 'accounts'; render(); window.scrollTo(0, 0); } }, 'Konten')),
-    el('h3', {}, 'Kategorien und Einnahmequellen'),
+      el('button', { onclick: () => goTab('fixed') }, 'Fixkosten'),
+      el('button', { onclick: () => goTab('accounts') }, 'Konten')),
+    el('div', { class: 'tiles' },
+      tile('Kategorien und Einnahmequellen', `${live('categories').length} Einträge`, categoriesSection),
+      tile('Zuordnungsregeln', `${live('rules').length} Regeln aus Importen`, rulesSection),
+      tile('Darstellung', 'Automatisch, hell oder dunkel', themeSection),
+      tile('Synchronisation', sync.url ? 'eingerichtet' : 'nicht eingerichtet', syncSection),
+      tile('Daten sichern', 'Sicherung, Wiederherstellen, CSV', dataSection)));
+}
+
+function categoriesSection() {
+  const sorted = [...live('categories')].sort((a, b) =>
+    a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name, 'de'));
+  return el('div', {},
     el('button', { class: 'primary wide', onclick: () => openCategoryDialog(null) }, 'Neue Kategorie oder Einnahmequelle'),
     ...sorted.map(c => {
       const sub = (c.kind === 'income' ? 'Einnahmequelle' : 'Ausgabenkategorie') +
@@ -913,7 +1154,7 @@ function viewSettings() {
           el('div', { class: 'row-title' }, c.name),
           el('div', { class: 'muted small' }, sub)),
         el('button', {
-          class: 'icon', 'aria-label': 'Kategorie löschen',
+          class: 'icon trash', 'aria-label': 'Kategorie löschen',
           onclick: ev => {
             ev.stopPropagation();
             if (confirm(`„${c.name}“ löschen? Vorhandene Buchungen verlieren dann den Namen.`)) remove('categories', c.id);
@@ -921,27 +1162,30 @@ function viewSettings() {
         }, '🗑'));
       node.addEventListener('click', () => { if (!suppressClick) openCategoryDialog(c); });
       return node;
-    }),
+    }));
+}
 
-    el('h3', {}, 'Zuordnungsregeln aus Importen'),
+function rulesSection() {
+  const rules = live('rules');
+  return el('div', {},
     rules.length
       ? rules.map(r => {
         const target = r.target === 'transfer' ? 'Umbuchung' : (catById(r.target) ? catById(r.target).name : 'gelöschte Kategorie');
+        const dir = r.sign === 'income' ? ' (Gutschrift)' : r.sign === 'expense' ? ' (Ausgabe)' : '';
         return el('div', { class: 'row compact' },
           el('div', { class: 'grow' },
-            el('div', { class: 'row-title' }, `„${r.match}“`),
+            el('div', { class: 'row-title' }, `„${r.match}“${dir}`),
             el('div', { class: 'muted small' }, `→ ${target}`)),
           el('button', {
-            class: 'icon', 'aria-label': 'Regel löschen',
+            class: 'icon trash', 'aria-label': 'Regel löschen',
             onclick: () => remove('rules', r.id),
           }, '🗑'));
       })
-      : el('p', { class: 'muted small' }, 'Noch keine Regeln. Sie entstehen beim Import, wenn du „merken“ aktiv lässt.'),
+      : el('p', { class: 'muted small' }, 'Noch keine Regeln. Sie entstehen beim Import, wenn du „merken“ aktiv lässt.'));
+}
 
-    themeSection(),
-    syncSection(),
-
-    el('h3', {}, 'Daten sichern'),
+function dataSection() {
+  return el('div', {},
     el('p', { class: 'muted small' }, 'Sicherungsdatei zum Speichern oder Wiederherstellen, und eine CSV-Datei für Excel.'),
     el('div', { class: 'row-buttons' },
       el('button', { onclick: exportData }, 'Sicherung'),
@@ -1065,6 +1309,10 @@ function openEntryDialog(existing, presetFixed) {
   const dateInput = field({ type: 'date', value: rec && table === 'entries' ? rec.date : dateIn(currentYm, todayDay()) });
   const startInput = field({ type: 'month', value: rec && table === 'recurring' ? rec.startYm : currentYm });
   const endInput = field({ type: 'month', value: rec && rec.endYm ? rec.endYm : '' });
+  let interval = rec && rec.interval ? rec.interval : 'monthly';
+  let slot = rec && rec.slot ? rec.slot : 1;
+  const intervalBox = el('div', {});
+  const slotBox = el('div', {});
   const chips = el('div', { class: 'chips' });
   const methodBox = el('div', {});
   const fixedBox = el('input', { type: 'checkbox' });
@@ -1111,10 +1359,36 @@ function openEntryDialog(existing, presetFixed) {
   });
 
   const dateRow = el('div', {}, el('div', { class: 'label' }, 'Datum'), dateInput);
+  function drawSlot() {
+    if (interval === 'monthly') { slotBox.replaceChildren(); return; }
+    const opts = interval === 'quarterly'
+      ? [[1, '1. Monat (Jan/Apr/Jul/Okt)'], [2, '2. Monat (Feb/Mai/Aug/Nov)'], [3, '3. Monat (Mär/Jun/Sep/Dez)']]
+      : MONTHS.map((mn, i) => [i + 1, mn]);
+    if (!opts.some(o => o[0] === slot)) slot = 1;
+    const sel = el('select', { class: 'input', ...LOCK }, ...opts.map(([v, l]) => el('option', { value: String(v) }, l)));
+    sel.value = String(slot);
+    sel.addEventListener('change', () => { slot = Number(sel.value); });
+    slotBox.replaceChildren(
+      el('div', { class: 'label' }, interval === 'quarterly' ? 'Welcher Monat im Quartal?' : 'Zahlungsmonat'),
+      sel);
+  }
+  function drawInterval() {
+    intervalBox.replaceChildren(
+      el('div', { class: 'label' }, 'Zahlungsrhythmus'),
+      segControl([['monthly', 'Monatlich'], ['quarterly', 'Quartalsweise'], ['yearly', 'Jährlich']], interval, v => {
+        interval = v;
+        drawSlot();
+      }));
+    drawSlot();
+  }
+
   const fixedRows = el('div', {},
+    intervalBox, slotBox,
     el('div', { class: 'label' }, 'Startmonat'), startInput,
     el('div', { class: 'label' }, 'Letzter Monat (leer = unbegrenzt)'), endInput);
   const fixedCheck = el('label', { class: 'check' }, fixedBox, ' Fixkosten (jeden Monat automatisch)');
+
+  drawInterval();
 
   function paintMode() {
     const f = table === 'recurring' || fixed;
@@ -1142,6 +1416,8 @@ function openEntryDialog(existing, presetFixed) {
         day: isEdit ? rec.day : (Number(dateInput.value.slice(8, 10)) || todayDay()),
         startYm: startInput.value,
         endYm: endInput.value || null,
+        interval,
+        slot: interval === 'monthly' ? null : slot,
         note,
       };
       if (isEdit) update('recurring', rec.id, data);
@@ -1661,6 +1937,7 @@ function exportCsv() {
   for (const r of live('recurring')) {
     const last = r.endYm && r.endYm < todayYm() ? r.endYm : todayYm();
     for (const ym of monthsBetween(r.startYm, last)) {
+      if (!recurringDue(r, ym)) continue;
       rows.push([dateIn(ym, r.day), kindName(r.kind), fmt(r.amount), catName(r.categoryId), r.note || '', 'ja']);
     }
   }
