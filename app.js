@@ -27,7 +27,7 @@ const ACCOUNT_COLORS = ['#26A69A', '#42A5F5', '#AB47BC', '#66BB6A', '#EF5350', '
 const ICONS = ['🏠', '💡', '💧', '🗑️', '🧹', '🔧', '🌳', '🚿', '🛒', '🥖', '🍽️', '☕', '🍺', '🛍️', '🧴', '💊',
   '🏥', '👕', '👶', '🧸', '🏫', '🎒', '🚗', '⛽', '🚌', '✈️', '🎮', '🎬', '🎵', '🏋️', '📚', '🎁', '💇', '🐶',
   '📱', '🌐', '🛡️', '🏦', '🔌', '❤️', '⭐', '💰', '📦', '🧾'];
-const APP_VERSION = 'v12';
+const APP_VERSION = 'v14';
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const ACCOUNT_TYPES = { giro: 'Girokonto', tagesgeld: 'Tagesgeld', depot: 'Depot', bargeld: 'Bargeld' };
 const METHOD_LABELS = { card: 'Karte', cash: 'Bar', transfer: 'Überweisung' };
@@ -340,7 +340,14 @@ function monthEntries(ym) {
     .map(e => ({ id: e.id, fixed: false, kind: e.kind, amount: e.amount, categoryId: e.categoryId, note: e.note, date: e.date, method: e.method }));
   const fixed = live('recurring')
     .filter(r => recurringDue(r, ym))
-    .map(r => ({ id: r.id, fixed: true, kind: r.kind, amount: r.amount, categoryId: r.categoryId, note: r.note, date: dateIn(ym, r.day), method: r.method }));
+    .map(r => {
+      const act = r.actual && r.actual[ym];
+      return {
+        id: r.id, fixed: true, kind: r.kind,
+        amount: act ? act.cents : r.amount, categoryId: r.categoryId, note: r.note, method: r.method,
+        date: act ? act.date : dateIn(ym, r.day),
+      };
+    });
   return [...tx, ...fixed].sort((a, b) => b.date.localeCompare(a.date));
 }
 
@@ -368,15 +375,76 @@ function segsOf(entries, kind) {
 // ---------- Vermögen und Kredit ----------
 
 /** Vermögen zum Monatsende: letzter bekannter Kontostand je Konto, abzüglich Restschuld. */
+function cashAccount() { return live('accounts').find(x => x.type === 'bargeld') || null; }
+function giroAccount() { return live('accounts').find(x => x.type === 'giro') || null; }
+function defaultAccountId(method) {
+  const acc = method === 'cash' ? cashAccount() : giroAccount();
+  return acc ? acc.id : '';
+}
+const accountOf = e => e.accountId || defaultAccountId(e.method);
+const accountOfRec = r => r.accountId || defaultAccountId(r.method);
+const daysSince = iso => Math.round((Date.parse(todayIso() + 'T00:00:00Z') - Date.parse(iso + 'T00:00:00Z')) / 86400000);
+const deShort = iso => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
+
+/** Startpunkt für den Kontostand: letzter Auszug oder manuell gesetzter Stand. Alte Monatsstände dienen als Ersatz. */
+function anchorOf(acc) {
+  if (acc.anchorDate) return { date: acc.anchorDate, cents: acc.anchorCents || 0 };
+  const b = live('balances').filter(x => x.accountId === acc.id).sort((x, y) => y.ym.localeCompare(x.ym))[0];
+  return b ? { date: dateIn(b.ym, 31), cents: b.amount } : null;
+}
+
+/** Stand am Ende von upTo: Anker plus alle Buchungen danach. */
+function derivedBalance(acc, upTo) {
+  const anchor = anchorOf(acc);
+  if (!anchor) return null;
+  const from = anchor.date;
+  let total = anchor.cents;
+  if (upTo <= from) return total;
+  const inRange = d => d > from && d <= upTo;
+  for (const e of live('entries')) {
+    if (!inRange(e.date)) continue;
+    if (e.kind === 'transfer') {
+      if (e.accountId === acc.id) total -= e.amount;
+      if (e.toAccountId === acc.id) total += e.amount;
+      continue;
+    }
+    if (accountOf(e) !== acc.id) continue;
+    total += e.kind === 'income' ? e.amount : -e.amount;
+  }
+  for (const r of live('recurring')) {
+    if (accountOfRec(r) !== acc.id) continue;
+    for (const ym of monthsBetween(from.slice(0, 7), upTo.slice(0, 7))) {
+      if (!recurringDue(r, ym)) continue;
+      const act = r.actual && r.actual[ym];
+      const date = act ? act.date : dateIn(ym, r.day);
+      if (!inRange(date)) continue;
+      const cents = act ? act.cents : r.amount;
+      total += r.kind === 'income' ? cents : -cents;
+    }
+  }
+  return total;
+}
+
+/** Kontostand eines Kontos am Monatsende (oder heute, falls der Monat noch läuft). */
+function accountBalanceAt(acc, ym) {
+  const anchor = anchorOf(acc);
+  if (!anchor) return null;
+  const end = dateIn(ym, 31);
+  if (end < anchor.date) {
+    const b = live('balances').filter(x => x.accountId === acc.id && x.ym <= ym).sort((x, y) => y.ym.localeCompare(x.ym))[0];
+    return b ? b.amount : null;
+  }
+  const today = todayIso();
+  return derivedBalance(acc, end > today ? today : end);
+}
+
 function netWorth(ym) {
   let assets = 0;
   const missing = [];
   for (const a of live('accounts')) {
-    const b = live('balances')
-      .filter(x => x.accountId === a.id && x.ym <= ym)
-      .sort((x, y) => y.ym.localeCompare(x.ym))[0];
-    if (b) assets += b.amount;
-    else missing.push(a);
+    const v = accountBalanceAt(a, ym);
+    if (v === null) missing.push(a);
+    else assets += v;
   }
   const l = live('loans')
     .filter(x => x.ym <= ym)
@@ -385,15 +453,20 @@ function netWorth(ym) {
   return { assets, debt, net: assets - debt, missing };
 }
 
-/** Erinnerung zum Monatsende, wenn Kontostände für den Monat fehlen. */
+/** Erinnerung, wenn ein Stand veraltet ist: Giro nach dem Auszug, Bargeld und Depots nach einem Monat. */
+function staleAccount(a) {
+  const anchor = anchorOf(a);
+  return !anchor || daysSince(anchor.date) > (a.type === 'giro' ? 40 : 31);
+}
+
 function reminderNode() {
-  if (todayDay() < 25) return null;
-  const missing = live('accounts').filter(a => !balanceOf(a.id, todayYm()));
-  if (!missing.length) return null;
+  const stale = live('accounts').filter(staleAccount);
+  if (!stale.length) return null;
+  const giro = stale.some(a => a.type === 'giro');
   return el('div', {
     class: 'banner',
     onclick: () => { tab = 'accounts'; render(); },
-  }, `Monatsende: Bitte die Kontostände für ${MONTHS[Number(todayYm().slice(5)) - 1]} eintragen (${missing.map(a => a.name).join(', ')}).`);
+  }, `Bitte Kontostände aktualisieren: ${stale.map(a => a.name).join(', ')}${giro ? ' (neuer Kontoauszug fällig)' : ''}.`);
 }
 
 // ---------- DOM-Hilfen ----------
@@ -415,10 +488,15 @@ function el(tag, props, ...children) {
   return node;
 }
 
-function dot(cat, color) {
+/** Kreis mit Symbol: überall gleich groß. Ohne Symbol steht der Anfangsbuchstabe drin. */
+function iconDot(color, icon, fallbackName) {
+  const glyph = icon || (fallbackName && fallbackName.trim() ? fallbackName.trim().charAt(0).toUpperCase() : '•');
+  return el('span', { class: 'dot ico', style: { background: color } }, el('span', { class: 'dot-glyph' }, glyph));
+}
+
+function dot(cat, color, label) {
   const bg = color || (cat ? cat.color : '#9E9E9E');
-  if (cat && cat.icon) return el('span', { class: 'dot ico', style: { background: bg } }, cat.icon);
-  return el('span', { class: 'dot', style: { background: bg } });
+  return iconDot(bg, label || (cat && cat.icon), cat ? cat.name : '');
 }
 
 function monthNav() {
@@ -540,16 +618,10 @@ function openPostings(kind, catId, name, color) {
   showBreakdown(`${name} · ${monthLabel(currentYm)}`, items);
 }
 
-function balanceAt(accountId, ym) {
-  const b = live('balances')
-    .filter(x => x.accountId === accountId && x.ym <= ym)
-    .sort((x, y) => y.ym.localeCompare(x.ym))[0];
-  return b ? b.amount : null;
-}
 
-/** Liniendiagramm über mehrere Monate. series: { name, color, main?, values[] (Cent oder null) } */
+/** Liniendiagramm über mehrere Monate mit Skala. series: { name, color, main?, values[] (Cent oder null) } */
 function lineChart(months, series) {
-  const W = 320, H = 170, PL = 6, PR = 6, PT = 10, PB = 22;
+  const W = 320, H = 180, PL = 44, PR = 6, PT = 10, PB = 22;
   const vals = series.flatMap(s => s.values.filter(v => v !== null));
   if (!vals.length) return el('p', { class: 'muted' }, 'Noch keine Kontostände erfasst.');
   const lo = Math.min(0, ...vals);
@@ -557,7 +629,17 @@ function lineChart(months, series) {
   if (hi === lo) hi = lo + 1;
   const x = i => PL + (months.length === 1 ? (W - PL - PR) / 2 : i * (W - PL - PR) / (months.length - 1));
   const y = v => PT + (1 - (v - lo) / (hi - lo)) * (H - PT - PB);
+  const axis = cents => {
+    const e = cents / 100;
+    const abs = Math.abs(e);
+    const s = abs >= 1000 ? (abs / 1000).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + 'k' : Math.round(abs).toLocaleString('de-DE');
+    return (e < 0 ? '−' : '') + s;
+  };
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'linechart' });
+  for (const t of [hi, (hi + lo) / 2, lo]) {
+    svg.append(svgEl('line', { x1: PL, x2: W - PR, y1: y(t), y2: y(t), class: 'lc-grid' }));
+    svg.append(svgEl('text', { x: PL - 4, y: y(t) + 3, 'text-anchor': 'end', class: 'lc-label' }, axis(t)));
+  }
   svg.append(svgEl('line', { x1: PL, x2: W - PR, y1: y(0), y2: y(0), class: 'lc-zero' }));
   for (const s of series) {
     let d = '';
@@ -670,7 +752,7 @@ function catRow(seg, total, onTap) {
       `${money(seg.cents)} von ${money(seg.budget)}` + (over ? ' · überschritten' : ''));
   }
   return el('div', { class: 'cat tap', onclick: onTap },
-    el('div', { class: 'cat-ico', style: { background: seg.color + '22', color: seg.color } }, seg.icon || seg.name.charAt(0).toUpperCase()),
+    iconDot(seg.color, seg.icon, seg.name),
     el('div', { class: 'grow' },
       el('div', { class: 'between' }, el('span', {}, seg.name), el('span', {}, money(seg.cents))),
       el('div', { class: 'progress' }, el('div', {
@@ -682,7 +764,7 @@ function catRow(seg, total, onTap) {
 // ---------- Verlauf ----------
 
 function viewHistory() {
-  const q = field({ type: 'search', placeholder: 'Suchen (Notiz oder Kategorie)' });
+  const q = field({ type: 'search', placeholder: 'Suchen' });
   const catSel = el('select', { class: 'input' },
     el('option', { value: '' }, 'Alle Kategorien'),
     ...live('categories').map(c => el('option', { value: c.id }, c.name)));
@@ -732,36 +814,36 @@ function viewHistory() {
     monthNav(),
     modeBox,
     el('div', { class: 'filters' }, q, catSel),
+    el('div', { class: 'row-buttons' }, el('button', { onclick: openDuplicateReview }, 'Doppelte finden')),
     list);
 }
 
 function entryRow(e, dense) {
   const cat = catById(e.categoryId);
-  const [, m, d] = e.date.split('-');
   const isTransfer = e.kind === 'transfer';
-  const details = [
-    dense ? null : `${d}.${m}.`,
-    e.fixed ? 'Fixkosten' : null,
-    e.method ? METHOD_LABELS[e.method] : null,
-    e.note || null,
-  ].filter(Boolean).join(' · ');
   const inc = e.kind === 'income';
   const table = e.fixed ? 'recurring' : 'entries';
-  const label = isTransfer ? 'Umbuchung' : (cat ? cat.name : 'Ohne Kategorie');
+  const catName = cat ? cat.name : 'Ohne Kategorie';
+  const title = isTransfer ? 'Umbuchung' : (e.note || catName);
+  const parts = [];
+  if (!isTransfer && e.note && cat) parts.push(catName);
+  if (e.fixed) parts.push('Fixkosten');
+  if (!dense) { const [, m, d] = e.date.split('-'); parts.push(`${d}.${m}.`); }
   const sign = isTransfer ? '⇄ ' : (inc ? '+' : '−');
   const cls = isTransfer ? 'muted' : (inc ? 'pos' : 'neg');
+  const confirmText = e.fixed ? 'Diese Fixkosten dauerhaft entfernen?' : 'Eintrag löschen?';
 
-  const node = el('div', { class: 'row compact tap' },
-    dot(cat, isTransfer ? '#9E9E9E' : undefined),
+  const node = el('div', { class: 'row compact tap entry' },
+    isTransfer ? dot(null, '#9E9E9E', '⇄') : dot(cat),
     el('div', { class: 'grow' },
-      el('div', { class: 'row-title' }, label),
-      el('div', { class: 'muted small' }, details)),
-    el('div', { class: cls }, sign + money(e.amount)),
+      el('div', { class: 'row-title' }, title),
+      el('div', { class: 'muted small' }, parts.join(' · '))),
+    el('div', { class: 'amt ' + cls }, sign + money(e.amount)),
     el('button', {
       class: 'icon trash', 'aria-label': 'Löschen',
       onclick: ev => {
         ev.stopPropagation();
-        if (confirm(e.fixed ? 'Diese Fixkosten dauerhaft entfernen?' : 'Eintrag löschen?')) remove(table, e.id);
+        if (confirm(confirmText)) remove(table, e.id);
       },
     }, '🗑'));
   node.addEventListener('click', () => {
@@ -770,7 +852,7 @@ function entryRow(e, dense) {
     if (rec) openEntryDialog({ table, rec });
   });
   swipeToDelete(node, () => {
-    if (confirm(e.fixed ? 'Diese Fixkosten dauerhaft entfernen?' : 'Eintrag löschen?')) remove(table, e.id);
+    if (confirm(confirmText)) remove(table, e.id);
   });
   return node;
 }
@@ -820,60 +902,107 @@ function viewFixed() {
 
 function viewAccounts() {
   const accounts = live('accounts');
-  const inputs = [];
-
-  const balanceRows = accounts.map(a => {
-    const b = balanceOf(a.id, currentYm);
-    const input = field({
-      type: 'text',
-      inputmode: 'decimal',
-      placeholder: '0,00',
-      value: b ? centsToInput(b.amount) : '',
-      class: 'input bal',
-    });
-    inputs.push({ acc: a, input });
-    return el('div', { class: 'row compact' },
-      el('div', { class: 'grow' },
-        el('div', { class: 'row-title' }, a.name),
-        el('div', { class: 'muted small' },
-          ACCOUNT_TYPES[a.type] + (a.iban ? ' · ····' + a.iban.slice(-4) : ''))),
-      input,
-      el('button', {
-        class: 'icon trash', 'aria-label': 'Konto löschen',
-        onclick: () => {
-          if (confirm(`„${a.name}“ löschen? Die Buchungen bleiben erhalten.`)) remove('accounts', a.id);
-        },
-      }, '🗑'));
-  });
-
-  const saveBalances = el('button', {
-    class: 'primary wide',
-    onclick: () => {
-      let n = 0;
-      inputs.forEach(({ acc, input }) => {
-        const c = parseEuro(input.value);
-        if (c !== null) {
-          setBalance(acc.id, currentYm, c);
-          n++;
-        }
-      });
-      if (n) setStatus(`${n} Kontostände für ${shortYm(currentYm)} gespeichert.`);
-    },
-  }, 'Kontostände speichern');
-
   return el('div', {},
-    monthNav(),
-    el('h3', {}, 'Kontostände am Monatsende'),
-    el('p', { class: 'muted small' },
-      'Girokonten kommen beim Import automatisch. Bargeld und Depots trägst du hier von Hand ein. Minusbeträge sind möglich.'),
-    balanceRows.length ? balanceRows : el('p', {}, 'Noch keine Konten angelegt.'),
-    saveBalances,
+    el('h2', {}, 'Konten'),
+    el('p', { class: 'muted small' }, 'Der Stand kommt aus dem letzten Kontoauszug und verändert sich mit jeder Buchung. Bargeld und Depots setzt du einmal von Hand.'),
+    accounts.length ? accounts.map(accountCard) : el('p', {}, 'Noch keine Konten angelegt.'),
     el('div', { class: 'row-buttons' },
       el('button', { onclick: openAccountDialog }, 'Konto hinzufügen'),
+      el('button', { onclick: openTransferDialog }, 'Umbuchung / Abheben'),
       el('button', { onclick: () => csvInput.click() }, 'Kontoauszug importieren')),
     netWorthCard(),
     loanSection(),
     statementsSection());
+}
+
+function accountCard(a) {
+  const anchor = anchorOf(a);
+  const now = derivedBalance(a, todayIso());
+  const src = !anchor
+    ? 'noch kein Stand'
+    : (a.anchorDate ? `${a.type === 'giro' ? 'Auszug' : 'Stand'} vom ${deShort(anchor.date)}` : `Monatsstand ${deShort(anchor.date)}`);
+  return el('div', { class: 'card acc' },
+    el('div', { class: 'between' },
+      el('div', {},
+        el('div', { class: 'row-title' }, a.name),
+        el('div', { class: 'muted small' }, ACCOUNT_TYPES[a.type] + (a.iban ? ' · ····' + a.iban.slice(-4) : ''))),
+      el('div', { class: 'acc-amount ' + (now !== null && now < 0 ? 'neg' : '') }, now === null ? '–' : money(now))),
+    el('div', { class: 'muted small' }, src + (staleAccount(a) ? ' · bitte aktualisieren' : '')),
+    el('div', { class: 'row-buttons' },
+      a.type === 'giro' ? null : el('button', { onclick: () => openSetBalanceDialog(a) }, 'Stand setzen'),
+      el('button', {
+        onclick: () => {
+          if (confirm(`„${a.name}“ löschen? Die Buchungen bleiben erhalten.`)) remove('accounts', a.id);
+        },
+      }, 'Löschen')));
+}
+
+function openSetBalanceDialog(acc) {
+  const amountInput = field({ type: 'text', inputmode: 'decimal', placeholder: '0,00', value: '' });
+  const dateInput = field({ type: 'date', value: todayIso() });
+  const saveBtn = el('button', { type: 'button', class: 'primary' }, 'Speichern');
+  const validate = () => { saveBtn.disabled = parseEuro(amountInput.value) === null; };
+  amountInput.addEventListener('input', validate);
+  saveBtn.addEventListener('click', () => {
+    const cents = parseEuro(amountInput.value);
+    dlg.close();
+    update('accounts', acc.id, { anchorDate: dateInput.value || todayIso(), anchorCents: cents });
+  });
+  const dlg = el('dialog', { class: 'sheet' },
+    el('h2', {}, `Stand: ${acc.name}`),
+    el('p', { class: 'muted small' }, 'Gib den aktuellen Kontostand ein. Buchungen nach diesem Datum werden danach automatisch verrechnet.'),
+    el('div', { class: 'label' }, 'Kontostand in €'), amountInput,
+    el('div', { class: 'label' }, 'Stand vom'), dateInput,
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', onclick: () => dlg.close() }, 'Abbrechen'),
+      saveBtn));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  validate();
+  dlg.showModal();
+  amountInput.focus();
+}
+
+function openTransferDialog() {
+  const accounts = live('accounts');
+  const fromSel = el('select', { class: 'input', ...LOCK }, ...accounts.map(x => el('option', { value: x.id }, x.name)));
+  const toSel = el('select', { class: 'input', ...LOCK }, ...accounts.map(x => el('option', { value: x.id }, x.name)));
+  const giro = giroAccount(), cash = cashAccount();
+  if (giro && cash) { fromSel.value = giro.id; toSel.value = cash.id; }
+  const amountInput = field({ type: 'text', inputmode: 'decimal', placeholder: '0,00', value: '' });
+  const dateInput = field({ type: 'date', value: todayIso() });
+  const noteInput = field({ type: 'text', placeholder: 'z. B. Geld abheben', value: '' });
+  const saveBtn = el('button', { type: 'button', class: 'primary' }, 'Speichern');
+  const validate = () => {
+    saveBtn.disabled = !(parseEuro(amountInput.value) > 0) || fromSel.value === toSel.value || accounts.length < 2;
+  };
+  amountInput.addEventListener('input', validate);
+  fromSel.addEventListener('change', validate);
+  toSel.addEventListener('change', validate);
+  saveBtn.addEventListener('click', () => {
+    dlg.close();
+    add('entries', {
+      kind: 'transfer', amount: parseEuro(amountInput.value), categoryId: null,
+      accountId: fromSel.value, toAccountId: toSel.value, method: 'transfer',
+      date: dateInput.value || todayIso(), note: noteInput.value.trim() || 'Umbuchung',
+    });
+  });
+  const dlg = el('dialog', { class: 'sheet' },
+    el('h2', {}, 'Umbuchung'),
+    el('p', { class: 'muted small' }, 'Zum Beispiel Geld vom Girokonto abheben oder Bargeld einzahlen.'),
+    el('div', { class: 'label' }, 'Von'), fromSel,
+    el('div', { class: 'label' }, 'Nach'), toSel,
+    el('div', { class: 'label' }, 'Betrag in €'), amountInput,
+    el('div', { class: 'label' }, 'Datum'), dateInput,
+    el('div', { class: 'label' }, 'Notiz'), noteInput,
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', onclick: () => dlg.close() }, 'Abbrechen'),
+      saveBtn));
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  validate();
+  dlg.showModal();
+  amountInput.focus();
 }
 
 function netWorthCard() {
@@ -1023,18 +1152,18 @@ function statsWealth(months) {
   const accounts = live('accounts');
   const netSeries = { name: 'Netto-Vermögen', color: '#26A69A', main: true, values: months.map(ym => netWorth(ym).net) };
   const accSeries = accounts.map((a, i) => ({
-    name: a.name + (a.type === 'bargeld' ? ' (Bargeld)' : ''),
+    name: a.name,
     color: ACCOUNT_COLORS[i % ACCOUNT_COLORS.length],
-    values: months.map(ym => balanceAt(a.id, ym)),
+    values: months.map(ym => accountBalanceAt(a, ym)),
   }));
   const totalSeries = { name: 'Summe Konten und Bargeld', color: '#FFB300', main: true, values: months.map(ym => netWorth(ym).assets) };
   return el('div', {},
     el('div', { class: 'card' },
       el('div', { class: 'big-small' }, money(nw.net)),
       el('div', { class: 'muted small' }, `Konten und Depots ${money(nw.assets)} · Restschuld ${money(nw.debt)}`)),
-    el('h3', {}, 'Vermögensverlauf'),
+    el('h3', {}, 'Vermögensverlauf in €'),
     lineChart(months, [netSeries]),
-    el('h3', {}, 'Einzelkonten'),
+    el('h3', {}, 'Einzelkonten in €'),
     lineChart(months, [...accSeries, totalSeries]),
     seriesLegend([...accSeries, totalSeries]),
     nw.missing.length ? el('p', { class: 'muted small' }, 'Fehlt noch für diesen Monat: ' + nw.missing.map(x => x.name).join(', ')) : null);
@@ -1102,6 +1231,24 @@ function statRow(label, value, pct, color) {
 
 // ---------- Einstellungen ----------
 
+function duplicatesSection() {
+  const list = findFixedDuplicates();
+  if (!list.length) return el('p', { class: 'muted' }, 'Keine doppelten Fixkosten gefunden.');
+  return el('div', {},
+    el('p', { class: 'muted small' }, 'Diese Buchungen sind schon als Fixkosten da und wurden zusätzlich übernommen. Beim Bereinigen wird der echte Betrag und das Datum an die Fixkosten geschrieben, die doppelte Buchung wird entfernt.'),
+    ...list.map(d => el('div', { class: 'row compact' },
+      el('div', { class: 'grow' },
+        el('div', { class: 'row-title' }, d.rec.note || (catById(d.rec.categoryId) || {}).name || 'Fixkosten'),
+        el('div', { class: 'muted small' }, `${deShort(d.entry.date)} · Buchung ${money(d.entry.amount)} · Fixkosten ${money(d.rec.amount)}`)))),
+    el('button', {
+      class: 'primary wide',
+      onclick: ev => {
+        ev.currentTarget.closest('dialog').close();
+        cleanFixedDuplicates(list);
+      },
+    }, `${list.length} doppelte bereinigen`));
+}
+
 function goTab(t) {
   tab = t;
   render();
@@ -1129,6 +1276,8 @@ function viewSettings() {
   return el('div', {},
     el('h2', {}, 'Einstellungen'),
     el('p', { class: 'muted small' }, `App-Version ${APP_VERSION} · Synchronisation: ${syncMsg}`),
+    el('div', { class: 'row-buttons' }, el('button', { onclick: hardReload }, 'App neu laden')),
+    el('p', { class: 'muted small' }, 'Wie Strg+F5: holt die neueste Version aufs Handy. Deine Daten bleiben erhalten.'),
     el('div', { class: 'row-buttons' },
       el('button', { onclick: () => goTab('fixed') }, 'Fixkosten'),
       el('button', { onclick: () => goTab('accounts') }, 'Konten')),
@@ -1137,6 +1286,7 @@ function viewSettings() {
       tile('Zuordnungsregeln', `${live('rules').length} Regeln aus Importen`, rulesSection),
       tile('Darstellung', 'Automatisch, hell oder dunkel', themeSection),
       tile('Synchronisation', sync.url ? 'eingerichtet' : 'nicht eingerichtet', syncSection),
+      tile('Doppelte Fixkosten prüfen', `${findFixedDuplicates().length} gefunden`, duplicatesSection),
       tile('Daten sichern', 'Sicherung, Wiederherstellen, CSV', dataSection)));
 }
 
@@ -1316,6 +1466,9 @@ function openEntryDialog(existing, presetFixed) {
   const chips = el('div', { class: 'chips' });
   const methodBox = el('div', {});
   const fixedBox = el('input', { type: 'checkbox' });
+  const accountSel = el('select', { class: 'input', ...LOCK },
+    ...live('accounts').map(x => el('option', { value: x.id }, x.name)));
+  const accountRow = el('div', {}, el('div', { class: 'label' }, 'Konto'), accountSel);
   const saveBtn = el('button', { type: 'button', class: 'primary' }, 'Speichern');
 
   function drawChips() {
@@ -1341,7 +1494,7 @@ function openEntryDialog(existing, presetFixed) {
     if (!options.some(o => o[0] === method)) method = options[0][0];
     methodBox.replaceChildren(
       el('div', { class: 'label' }, kind === 'income' ? 'Eingang über' : 'Bezahlt mit'),
-      segControl(options, method, v => { method = v; }));
+      segControl(options, method, v => { method = v; if (!rec) accountSel.value = defaultAccountId(method); }));
   }
 
   function validate() {
@@ -1418,6 +1571,7 @@ function openEntryDialog(existing, presetFixed) {
         endYm: endInput.value || null,
         interval,
         slot: interval === 'monthly' ? null : slot,
+        accountId: accountSel.value || null,
         note,
       };
       if (isEdit) update('recurring', rec.id, data);
@@ -1429,6 +1583,7 @@ function openEntryDialog(existing, presetFixed) {
         categoryId,
         method,
         date: dateInput.value || dateIn(currentYm, todayDay()),
+        accountId: accountSel.value || null,
         note,
       };
       if (isEdit) update('entries', rec.id, data);
@@ -1444,6 +1599,7 @@ function openEntryDialog(existing, presetFixed) {
     el('div', { class: 'label' }, 'Kategorie oder Einnahmequelle'),
     chips,
     methodBox,
+    accountRow,
     el('div', { class: 'label' }, 'Notiz'),
     noteInput,
     dateRow,
@@ -1458,6 +1614,7 @@ function openEntryDialog(existing, presetFixed) {
   paintMode();
   drawChips();
   drawMethod();
+  accountSel.value = (rec && rec.accountId) || defaultAccountId(method);
   validate();
   dlg.showModal();
   amountInput.focus();
@@ -1498,7 +1655,7 @@ function openCategoryDialog(cat) {
 
   function paintPreview() {
     preview.replaceChildren(
-      el('span', { class: 'dot big-dot' + (icon ? ' ico' : ''), style: { background: color } }, icon),
+      iconDot(color, icon, nameInput.value.trim()),
       el('span', {}, nameInput.value.trim() || 'Vorschau'));
   }
 
@@ -1509,7 +1666,7 @@ function openCategoryDialog(cat) {
       el('span', { class: 'ico-badge', style: { background: color } }),
       ' Farbe ändern');
     iconBtn.replaceChildren(
-      el('span', { class: 'ico-badge', style: { background: color } }, icon || ''),
+      iconDot(color, icon, nameInput.value.trim()),
       icon ? ' Icon ändern' : ' Icon wählen');
   }
   colorBtn.addEventListener('click', () => openPickerDialog('Wähle eine Farbe',
@@ -1619,7 +1776,7 @@ function parseDkb(text) {
         // Kontostand am Monatsanfang = Monatsende des Vormonats
         const d = deDate(m[1]);
         const ym = d.endsWith('-01') ? addMonths(d.slice(0, 7), -1) : d.slice(0, 7);
-        balance = { ym, cents: germanCents(c[1]) };
+        balance = { ym, date: d, cents: germanCents(c[1]) };
       }
     }
   });
@@ -1660,10 +1817,70 @@ function parseLoan(text) {
 }
 
 const groupKeyOf = r => (r.partner || r.text).toLowerCase() + (r.cents < 0 ? '|out' : '|in');
+/** Anzeige-Name einer Buchung: Empfänger, sonst Verwendungszweck, sonst Datum und Betrag. */
+const groupLabel = r => r.partner
+  || (r.text && r.text.replace(/[.\s]/g, '').length >= 3 ? r.text.slice(0, 60) : `Ohne Zweck · ${deShort(r.date)} ${money(r.cents)}`);
 
-/** Differenz in Tagen zwischen zwei ISO-Datums (YYYY-MM-DD). */
-function dayDiff(a, b) {
-  return (Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 86400000;
+/** Fixkosten-Kandidaten: gleicher Betrag, im selben Monat, Monat fällig und noch nicht bestätigt.
+ *  Zahlungen in den ersten Tagen können auch zum Vormonat gehören (prev: true, dann wird nachgefragt). */
+function fixedCandidates(dateIso, cents, kind) {
+  const amt = Math.abs(cents);
+  const ymP = dateIso.slice(0, 7);
+  const postDay = Number(dateIso.slice(8, 10));
+  const prev = addMonths(ymP, -1);
+  const out = [];
+  for (const rec of live('recurring')) {
+    if (rec.kind !== kind || rec.amount !== amt) continue;
+    if (recurringDue(rec, ymP) && !(rec.actual && rec.actual[ymP])) out.push({ rec, ym: ymP, prev: false });
+    if (postDay <= 7 && rec.day >= 24 && recurringDue(rec, prev) && !(rec.actual && rec.actual[prev])) out.push({ rec, ym: prev, prev: true });
+  }
+  return out;
+}
+
+const catNameOf = x => (catById(x.categoryId) || {}).name || 'Ohne Kategorie';
+
+/** Zuordnung ohne Rückfrage: Kredit-Rate, eigene Umbuchung, gemerkte Regel, sonst offen. */
+function classifyPlain(r, ownIbans, sign) {
+  const loan = r.text.includes('Tilg.:') ? parseLoan(r.text) : null;
+  if (loan) return { type: 'loan', loan };
+  if (r.counterIban && ownIbans.has(r.counterIban)) return { type: 'transfer' };
+  const hay = (r.partner + ' ' + r.text).toLowerCase();
+  const rule = live('rules').find(x => hay.includes(x.match) && (!x.sign || x.sign === sign));
+  const ruleCat = rule ? live('categories').find(c => c.id === rule.target) : null;
+  if (rule && (rule.target === 'transfer' || (ruleCat && ruleCat.kind === sign))) {
+    return { type: rule.target === 'transfer' ? 'transfer' : 'auto', target: rule.target };
+  }
+  return { type: 'open' };
+}
+
+/** Schon importierte Fixkosten-Zahlungen, die noch als Buchung da sind (Dubletten). */
+function findFixedDuplicates() {
+  const out = [];
+  const used = new Set();
+  for (const e of live('entries')) {
+    if (e.kind === 'transfer') continue;
+    const cands = fixedCandidates(e.date, e.amount, e.kind)
+      .filter(c => !c.prev && !used.has(c.rec.id + c.ym));
+    if (!cands.length) continue;
+    used.add(cands[0].rec.id + cands[0].ym);
+    out.push({ entry: e, rec: cands[0].rec, ym: cands[0].ym });
+  }
+  return out;
+}
+
+function cleanFixedDuplicates(list) {
+  for (const d of list) {
+    const rec = findRec('recurring', d.rec.id);
+    const en = findRec('entries', d.entry.id);
+    if (!rec || !en || rec.actual && rec.actual[d.ym]) continue;
+    rec.actual = { ...(rec.actual || {}), [d.ym]: { cents: en.amount, date: en.date, key: en.importKey || ('manuell-' + en.id) } };
+    rec._dirty = true;
+    rec.updatedAt = Date.now();
+    en.deleted = true;
+    en._dirty = true;
+    en.updatedAt = Date.now();
+  }
+  persist();
 }
 
 function openImportReview(parsed, fileName, raw) {
@@ -1673,103 +1890,266 @@ function openImportReview(parsed, fileName, raw) {
   const ownIbans = new Set(live('accounts').map(a => a.iban).filter(Boolean));
   ownIbans.add(parsed.iban);
   const existingKeys = new Set(live('entries').map(e => e.importKey).filter(Boolean));
-  // Manuell erfasste Buchungen (ohne importKey), die noch keinem Umsatz zugeordnet sind
-  const manualFree = live('entries').filter(e => !e.importKey);
-  const claimed = new Set();
+  live('recurring').forEach(rc => Object.values(rc.actual || {}).forEach(x => existingKeys.add(x.key)));
+  // Manuell erfasste Buchungen ohne Umsatz-Verknüpfung
+  const manualFree = live('entries').filter(e => !e.importKey && e.kind !== 'transfer');
 
-  const items = [];
+  // Jede Zeile: fester Vorschlag (auto), Rückfrage (ask) oder normale Zuordnung (plain)
+  const rows = [];
   let already = 0;
   for (const r of parsed.rows) {
     const key = [r.date, r.cents, r.counterIban, r.text].join('|');
     if (existingKeys.has(key)) { already++; continue; }
-
-    const match = manualFree.find(e => !claimed.has(e.id) && e.amount === Math.abs(r.cents) && Math.abs(dayDiff(e.date, r.date)) <= 3);
-    if (match) { claimed.add(match.id); items.push({ r, key, type: 'linked', entry: match }); already++; continue; }
-
-    const loan = r.text.includes('Tilg.:') ? parseLoan(r.text) : null;
-    if (loan) { items.push({ r, key, type: 'loan', loan }); continue; }
-
-    if (r.counterIban && ownIbans.has(r.counterIban)) { items.push({ r, key, type: 'transfer' }); continue; }
-
-    const hay = (r.partner + ' ' + r.text).toLowerCase();
     const sign = r.cents < 0 ? 'expense' : 'income';
-    const rule = live('rules').find(x => hay.includes(x.match) && (!x.sign || x.sign === sign));
-    const ruleCat = rule ? live('categories').find(c => c.id === rule.target) : null;
-    if (rule && (rule.target === 'transfer' || (ruleCat && ruleCat.kind === sign))) {
-      items.push({ r, key, type: rule.target === 'transfer' ? 'transfer' : 'auto', target: rule.target });
-      continue;
-    }
-    items.push({ r, key, type: 'open' });
+    const plain = classifyPlain(r, ownIbans, sign);
+
+    const cands = fixedCandidates(r.date, r.cents, sign);
+    const manual = manualFree.filter(e => e.kind === sign && e.amount === Math.abs(r.cents) && e.date === r.date);
+    const options = [
+      ...cands.map(c => ({
+        value: 'fix:' + c.rec.id + '|' + c.ym, kind: 'fixed', rec: c.rec, ym: c.ym, prev: c.prev,
+        label: `Fixkosten „${c.rec.note || catNameOf(c.rec)}“ · ${monthLabel(c.ym)}`,
+      })),
+      ...manual.map(e => ({
+        value: 'man:' + e.id, kind: 'manual', entry: e,
+        label: `Manuell erfasst: „${e.note || catNameOf(e)}“ · ${deShort(e.date)}`,
+      })),
+    ];
+    if (!options.length) { rows.push({ r, key, plain }); continue; }
+    // Eindeutig im selben Monat: still bestätigen. Alles andere fragen wir nach.
+    const auto = options.length === 1 && options[0].kind === 'fixed' && !options[0].prev;
+    if (auto) { rows.push({ r, key, plain, options, decision: options[0].value, ask: false }); continue; }
+    const question = cands.length && manual.length ? 'Ist diese Zahlung schon eingetragen?'
+      : cands.length ? 'Gehört diese Zahlung zu den Fixkosten?'
+      : 'Ist diese Buchung schon eingetragen?';
+    options.push({ value: 'new', kind: 'new', label: 'Nein, neue Buchung anlegen' });
+    rows.push({ r, key, plain, options, decision: '', ask: true, question });
   }
 
-  // Unbekannte Empfänger zusammenfassen, jeder Empfänger wird einmal gefragt
-  const groups = new Map();
-  for (const it of items.filter(i => i.type === 'open')) {
-    const gk = groupKeyOf(it.r);
-    if (!groups.has(gk)) {
-      groups.set(gk, { key: gk, label: it.r.partner || it.r.text, count: 0, cents: 0, expense: it.r.cents < 0, decision: '', recurring: false });
-    }
-    const g = groups.get(gk);
-    g.count++;
-    g.cents += it.r.cents;
-  }
+  const gdec = new Map(); // Entscheidung je Empfänger, bleibt beim Neuzeichnen erhalten
   const erstattung = live('categories').find(c => c.name === 'Erstattungen' && c.kind === 'income');
-  for (const g of groups.values()) {
-    if (!g.expense && erstattung && /amazon/i.test(g.label)) g.decision = erstattung.id;
-  }
-
-  const count = t => items.filter(i => i.type === t).length;
-  const summary = el('p', { class: 'muted small' },
-    `${count('auto')} automatisch zugeordnet · ${count('transfer')} Umbuchungen · ${count('loan')} Kredit-Raten · ${count('linked')} schon manuell erfasst (verknüpft) · ${already - count('linked')} schon importiert`);
-
-  const groupRows = [...groups.values()].map(g => {
-    const sel = el('select', { class: 'input', ...LOCK },
-      el('option', { value: '' }, '— bitte wählen —'),
-      el('option', { value: 'transfer' }, 'Umbuchung zwischen eigenen Konten'),
-      el('option', { value: 'skip' }, 'Überspringen'),
-      ...live('categories')
-        .filter(c => c.kind === (g.expense ? 'expense' : 'income'))
-        .sort((a, b) => a.name.localeCompare(b.name, 'de'))
-        .map(c => el('option', { value: c.id }, c.name)));
-    sel.value = g.decision;
-    sel.addEventListener('change', () => { g.decision = sel.value; validate(); });
-    const recCb = el('input', { type: 'checkbox' });
-    recCb.addEventListener('change', () => { g.recurring = recCb.checked; });
-    return el('div', { class: 'row compact' },
-      el('div', { class: 'grow' },
-        el('div', { class: 'row-title' }, g.label),
-        el('div', { class: 'muted small' }, `${g.count}× · ${money(g.cents)}`),
-        el('label', { class: 'small' }, recCb, ' monatlich wiederkehrend (als Fixkosten anlegen)')),
-      sel);
-  });
-
   const remember = el('input', { type: 'checkbox', checked: true });
   const saveBtn = el('button', { type: 'button', class: 'primary' }, 'Übernehmen');
+  const body = el('div', {});
+  let resolved = [];
+  let groups = new Map();
 
-  function validate() {
-    saveBtn.disabled = [...groups.values()].some(g => g.decision === '');
+  /** Wendet die Entscheidungen an. Jede Fixkosten-Zahlung und jede manuelle Buchung nur einmal. */
+  function resolveRows() {
+    const claimedOcc = new Set();
+    const claimedEntries = new Set();
+    return rows.map(row => {
+      const { r, key } = row;
+      if (row.ask && row.decision === '') return { type: 'pending', r, key };
+      const opt = row.options && row.options.find(o => o.value === row.decision);
+      if (opt && opt.kind === 'fixed') {
+        const k = opt.rec.id + opt.ym;
+        if (!claimedOcc.has(k)) { claimedOcc.add(k); return { type: 'fixed', rec: opt.rec, ym: opt.ym, r, key }; }
+      }
+      if (opt && opt.kind === 'manual') {
+        if (!claimedEntries.has(opt.entry.id)) { claimedEntries.add(opt.entry.id); return { type: 'linked', entry: opt.entry, r, key }; }
+      }
+      return { ...row.plain, r, key };
+    });
+  }
+
+  function buildGroups() {
+    const map = new Map();
+    for (const it of resolved.filter(i => i.type === 'open')) {
+      const gk = groupKeyOf(it.r);
+      if (!map.has(gk)) {
+        map.set(gk, { key: gk, label: groupLabel(it.r), count: 0, cents: 0, expense: it.r.cents < 0, decision: '', recurring: false });
+      }
+      const g = map.get(gk);
+      g.count++;
+      g.cents += it.r.cents;
+    }
+    for (const g of map.values()) {
+      const saved = gdec.get(g.key);
+      if (saved) Object.assign(g, saved);
+      else if (!g.expense && erstattung && /amazon/i.test(g.label)) g.decision = erstattung.id;
+    }
+    return map;
+  }
+
+  function paint() {
+    resolved = resolveRows();
+    groups = buildGroups();
+    const count = t => resolved.filter(i => i.type === t).length;
+    const pending = count('pending');
+
+    const summary = el('p', { class: 'muted small' },
+      `${count('auto')} automatisch zugeordnet · ${count('transfer')} Umbuchungen · ${count('loan')} Kredit-Raten · ${count('fixed')} Fixkosten bestätigt · ${count('linked')} manuell erfasst (verknüpft) · ${already} schon importiert` +
+      (pending ? ` · ${pending} Fragen offen` : ''));
+
+    const askNodes = rows.filter(row => row.ask).map(row => {
+      const sel = el('select', { class: 'input', ...LOCK },
+        el('option', { value: '' }, '— bitte wählen —'),
+        ...row.options.map(o => el('option', { value: o.value }, o.label)));
+      sel.value = row.decision;
+      sel.addEventListener('change', () => { row.decision = sel.value; paint(); });
+      return el('div', { class: 'grp' },
+        el('div', { class: 'row-title' }, groupLabel(row.r)),
+        el('div', { class: 'muted small' }, `${deShort(row.r.date)} · ${money(row.r.cents)}`),
+        el('div', { class: 'small' }, row.question),
+        sel);
+    });
+
+    const groupNodes = [...groups.values()].map(g => {
+      const sel = el('select', { class: 'input', ...LOCK },
+        el('option', { value: '' }, '— bitte wählen —'),
+        el('option', { value: 'transfer' }, 'Umbuchung zwischen eigenen Konten'),
+        el('option', { value: 'skip' }, 'Überspringen'),
+        ...live('categories')
+          .filter(c => c.kind === (g.expense ? 'expense' : 'income'))
+          .sort((a, b) => a.name.localeCompare(b.name, 'de'))
+          .map(c => el('option', { value: c.id }, c.name)));
+      sel.value = g.decision;
+      sel.addEventListener('change', () => {
+        gdec.set(g.key, { decision: sel.value, recurring: g.recurring });
+        paint();
+      });
+      const recCb = el('input', { type: 'checkbox' });
+      recCb.checked = g.recurring;
+      recCb.addEventListener('change', () => {
+        gdec.set(g.key, { decision: g.decision, recurring: recCb.checked });
+      });
+      const postings = resolved.filter(i => i.type === 'open' && groupKeyOf(i.r) === g.key).map(i => i.r)
+        .sort((x, y) => x.date.localeCompare(y.date));
+      const detail = postings.slice(0, 3).map(r => `${deShort(r.date).slice(0, 5)} ${money(r.cents)}`).join(' · ')
+        + (postings.length > 3 ? ` · +${postings.length - 3} weitere` : '');
+      return el('div', { class: 'grp' },
+        el('div', { class: 'row-title' }, g.label),
+        el('div', { class: 'muted small' }, `${g.count}× · ${money(g.cents)}`),
+        el('div', { class: 'muted small' }, detail),
+        sel,
+        el('label', { class: 'small' }, recCb, ' monatlich wiederkehrend (als Fixkosten anlegen)'));
+    });
+
+    body.replaceChildren(
+      summary,
+      askNodes.length ? el('div', { class: 'label' }, 'Bitte bestätigen') : null,
+      ...askNodes,
+      groups.size ? el('div', { class: 'label' }, 'Diese Empfänger sind neu. Wohin sollen sie?') : null,
+      ...groupNodes,
+      groups.size ? el('label', { class: 'check' }, remember, ' Zuordnung für künftige Importe merken') : null);
+    saveBtn.disabled = pending > 0 || [...groups.values()].some(g => g.decision === '');
   }
 
   saveBtn.addEventListener('click', () => {
     dlg.close();
-    commitImport({ parsed, fileName, raw, items, groups, remember: remember.checked });
+    commitImport({ parsed, fileName, raw, items: resolved, groups, remember: remember.checked });
   });
 
-  const dlg = el('dialog', { class: 'sheet wide' },
+  const dlg = el('dialog', { class: 'sheet wide sheet-scroll' },
     el('h2', {}, 'Kontoauszug prüfen'),
     el('p', { class: 'muted small' }, `${fileName} · Konto ····${parsed.iban.slice(-4)}`),
-    summary,
-    groups.size ? el('div', { class: 'label' }, 'Diese Empfänger sind neu. Wohin sollen sie?') : null,
-    ...groupRows,
-    groups.size ? el('label', { class: 'check' }, remember, ' Zuordnung für künftige Importe merken') : null,
+    body,
     el('div', { class: 'actions' },
       el('button', { type: 'button', onclick: () => dlg.close() }, 'Abbrechen'),
       saveBtn));
-
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
-  validate();
+  paint();
   dlg.showModal();
+}
+
+// ---------- Doppelte Buchungen im Verlauf ----------
+
+/** Paare mit gleichem Betrag, gleicher Art und im selben Monat, außer Paaren, die als „beide behalten“ markiert sind. */
+function findDuplicatePairs() {
+  const groups = new Map();
+  for (const e of live('entries')) {
+    const k = [e.kind, e.amount, ymOf(e)].join('|');
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(e);
+  }
+  const pairs = [];
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.date.localeCompare(b.date));
+    for (let i = 0; i + 1 < list.length; i++) {
+      const a = list[i];
+      const b = list[i + 1];
+      if ((a.keep || []).includes(b.id) || (b.keep || []).includes(a.id)) continue;
+      pairs.push([a, b]);
+    }
+  }
+  return pairs;
+}
+
+function keepBoth(a, b) {
+  const ra = findRec('entries', a.id);
+  const rb = findRec('entries', b.id);
+  const now = Date.now();
+  for (const [x, other] of [[ra, rb], [rb, ra]]) {
+    x.keep = [...(x.keep || []), other.id];
+    x._dirty = true;
+    x.updatedAt = now;
+  }
+  persist();
+}
+
+function dupCard(e, onDelete) {
+  const cat = catById(e.categoryId);
+  const [y, m, d] = e.date.split('-');
+  const isTransfer = e.kind === 'transfer';
+  const title = e.note || (isTransfer ? 'Umbuchung' : (cat ? cat.name : 'Ohne Kategorie'));
+  const sub = [cat && e.note ? cat.name : null, METHOD_LABELS[e.method] || null].filter(Boolean).join(' · ');
+  return el('div', { class: 'dup-card' },
+    el('div', { class: 'dup-head' },
+      isTransfer ? dot(null, '#9E9E9E', '⇄') : dot(cat),
+      el('div', { class: 'grow' },
+        el('div', { class: 'row-title' }, title),
+        el('div', { class: 'muted small' }, sub))),
+    el('div', { class: 'between' },
+      el('span', { class: 'muted small' }, `${d}.${m}.${y}`),
+      el('strong', { class: e.kind === 'income' ? 'pos' : (isTransfer ? 'muted' : 'neg') }, money(e.amount))),
+    el('button', { type: 'button', class: 'wide', onclick: onDelete }, 'Diese löschen'));
+}
+
+function openDuplicateReview() {
+  const body = el('div', {});
+  const dlg = el('dialog', { class: 'sheet wide sheet-scroll' },
+    el('h2', {}, 'Doppelte Buchungen'),
+    body,
+    el('div', { class: 'actions' },
+      el('button', { type: 'button', onclick: () => dlg.close() }, 'Schließen')));
+  dlg.addEventListener('close', () => dlg.remove());
+
+  function paint() {
+    const pairs = findDuplicatePairs();
+    if (!pairs.length) {
+      body.replaceChildren(el('p', {}, 'Keine doppelten Buchungen mehr gefunden.'));
+      return;
+    }
+    const [a, b] = pairs[0];
+    body.replaceChildren(
+      el('p', { class: 'muted small' }, `Noch ${pairs.length} ${pairs.length === 1 ? 'Paar' : 'Paare'} zu prüfen. Gleicher Betrag, gleiche Art, im selben Monat.`),
+      el('div', { class: 'dup-pair' },
+        dupCard(a, () => { remove('entries', a.id); paint(); }),
+        dupCard(b, () => { remove('entries', b.id); paint(); })),
+      el('button', { type: 'button', class: 'wide', onclick: () => { keepBoth(a, b); paint(); } }, 'Beide behalten'));
+  }
+
+  document.body.append(dlg);
+  paint();
+  dlg.showModal();
+}
+
+/** Wie Strg+F5: alte Zwischenspeicher der App wegwerfen und neu laden. Die Daten bleiben erhalten. */
+async function hardReload() {
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r => r.unregister()));
+    }
+    if (window.caches) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map(k => caches.delete(k)));
+    }
+  } catch (e) { /* ohne Erfolg trotzdem neu laden */ }
+  location.replace(location.pathname + '?neu=' + Date.now());
 }
 
 function commitImport(ctx) {
@@ -1791,6 +2171,16 @@ function commitImport(ctx) {
   let transfers = 0;
   for (const it of items) {
     const r = it.r;
+    if (it.type === 'fixed') {
+      // Fixkosten-Zahlung bestätigt: echter Betrag und Datum werden am Monat gespeichert
+      const rec = findRec('recurring', it.rec.id);
+      if (rec) {
+        rec.actual = { ...(rec.actual || {}), [it.ym]: { cents: Math.abs(r.cents), date: r.date, key: it.key } };
+        rec._dirty = true;
+        rec.updatedAt = Date.now();
+      }
+      continue;
+    }
     if (it.type === 'linked') {
       // Manuelle Buchung wird mit dem Umsatz verknüpft, damit sie nicht doppelt entsteht
       it.entry.importKey = it.key;
@@ -1800,7 +2190,7 @@ function commitImport(ctx) {
     }
     let kind;
     let categoryId = null;
-    let note = r.text.slice(0, 120);
+    let note = (r.partner || r.text).slice(0, 120);
     let ym = null;
     const method = r.text.startsWith('VISA') ? 'card' : 'transfer';
 
@@ -1831,6 +2221,8 @@ function commitImport(ctx) {
       date: r.date,
       note,
       method,
+      accountId: kind === 'transfer' && r.cents > 0 ? null : account.id,
+      toAccountId: kind === 'transfer' && r.cents > 0 ? account.id : null,
       importKey: it.key,
       deleted: false,
       updatedAt: Date.now(),
@@ -1854,22 +2246,18 @@ function commitImport(ctx) {
   }
 
   if (parsed.balance) {
-    const ex = live('balances').find(b => b.accountId === account.id && b.ym === parsed.balance.ym);
-    if (ex) {
-      ex.amount = parsed.balance.cents;
-      ex.updatedAt = Date.now();
-      ex._dirty = true;
-    } else {
-      state.balances.push({
-        id: uid(), accountId: account.id, ym: parsed.balance.ym, amount: parsed.balance.cents,
-        deleted: false, updatedAt: Date.now(), _dirty: true,
-      });
+    // Kontostand aus dem Auszug ist der neue Ausgangspunkt, spätere Buchungen werden live verrechnet
+    if (!account.anchorDate || parsed.balance.date >= account.anchorDate) {
+      account.anchorDate = parsed.balance.date;
+      account.anchorCents = parsed.balance.cents;
+      account._dirty = true;
+      account.updatedAt = Date.now();
     }
   }
 
   if (remember) {
     for (const g of groups.values()) {
-      if (!g.decision || g.decision === 'skip') continue;
+      if (!g.decision || g.decision === 'skip' || g.label.startsWith('Ohne Zweck')) continue;
       const match = g.label.toLowerCase();
       const sign = g.expense ? 'expense' : 'income';
       if (live('rules').some(x => x.match === match && x.sign === sign)) continue;
@@ -1891,7 +2279,7 @@ function commitImport(ctx) {
     state.recurring.push({
       id: uid(), kind: last.cents < 0 ? 'expense' : 'income', amount: Math.abs(last.cents),
       categoryId: g.decision, method: last.text.startsWith('VISA') ? 'card' : 'transfer',
-      day: Number(last.date.slice(8, 10)), startYm, endYm: null, note: g.label,
+      day: Number(last.date.slice(8, 10)), startYm, endYm: null, note: g.label, accountId: account.id,
       deleted: false, updatedAt: Date.now(), _dirty: true,
     });
   }
