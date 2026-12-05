@@ -687,3 +687,7 @@ nav#nav button.navadd { color: var(--muted); }
   gap: 8px;
 }
 .dup-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+/* ---- v14: Lucide-Symbole ---- */
+.dot.ico .ico-svg { width: 22px; height: 22px; flex: none; }
+.pick.icon-pick .ico-svg { width: 26px; height: 26px; }
