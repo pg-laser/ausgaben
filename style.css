@@ -691,3 +691,7 @@ nav#nav button.navadd { color: var(--muted); }
 /* ---- v14: Lucide-Symbole ---- */
 .dot.ico .ico-svg { width: 22px; height: 22px; flex: none; }
 .pick.icon-pick .ico-svg { width: 26px; height: 26px; }
+
+/* ---- v15: Farbpalette, Vorschläge, lebende Fenster ---- */
+.pick-grid.cols4 { grid-template-columns: repeat(4, 1fr); }
+.sugg { margin-top: 4px; }
