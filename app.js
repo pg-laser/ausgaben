@@ -1063,7 +1063,12 @@ function viewHistory() {
   return el('div', {},
     monthNav(),
     monthSum,
-    el('button', { type: 'button', class: 'wide import-btn', onclick: () => csvInput.click() }, 'Kontoauszug importieren'),
+    el('button', { type: 'button', class: 'import-btn', onclick: () => csvInput.click() },
+      svgEl('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'imp-ico', 'aria-hidden': 'true' },
+        svgEl('path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }),
+        svgEl('polyline', { points: '17 8 12 3 7 8' }),
+        svgEl('line', { x1: 12, y1: 3, x2: 12, y2: 15 })),
+      el('span', {}, 'Kontoauszug importieren')),
     el('div', { class: 'pills' }, modeBox),
     el('div', { class: 'filters' }, q, catSel),
     banner,
@@ -2575,12 +2580,30 @@ function openImportReview(parsed, fileName, raw) {
 // ---------- Doppelte Buchungen im Verlauf ----------
 
 /** Paare mit gleichem Betrag, gleicher Art und im selben Monat, außer Paaren, die als „beide behalten“ markiert sind. */
+/** Alle Posten, die doppelt sein können: Einträge und gebuchte Fixkosten. */
+function dupItems() {
+  const items = [];
+  for (const e of live('entries')) {
+    items.push({ id: e.id, src: 'entry', table: 'entries', recId: e.id, keep: e.keep || [],
+      kind: e.kind, amount: e.amount, ym: ymOf(e), date: e.date, categoryId: e.categoryId, note: e.note, method: e.method });
+  }
+  for (const r of live('recurring')) {
+    for (const [ym, act] of Object.entries(r.actual || {})) {
+      items.push({ id: 'fx:' + r.id + ':' + ym, src: 'fixed', table: 'recurring', recId: r.id, ym, keep: r.keep || [],
+        kind: r.kind, amount: act.cents, date: act.date, categoryId: r.categoryId, note: r.note, method: r.method });
+    }
+  }
+  return items;
+}
+
+/** Paare mit gleichem Betrag, gleicher Art und im selben Monat, außer Paaren, die als „beide behalten“ markiert sind. */
 function findDuplicatePairs() {
   const groups = new Map();
-  for (const e of live('entries')) {
-    const k = [e.kind, e.amount, ymOf(e)].join('|');
+  for (const it of dupItems()) {
+    if (it.kind === 'transfer') continue;
+    const k = [it.kind, it.amount, it.ym].join('|');
     if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(e);
+    groups.get(k).push(it);
   }
   const pairs = [];
   for (const list of groups.values()) {
@@ -2589,7 +2612,7 @@ function findDuplicatePairs() {
     for (let i = 0; i + 1 < list.length; i++) {
       const a = list[i];
       const b = list[i + 1];
-      if ((a.keep || []).includes(b.id) || (b.keep || []).includes(a.id)) continue;
+      if (a.keep.includes(b.id) || b.keep.includes(a.id)) continue;
       pairs.push([a, b]);
     }
   }
@@ -2597,23 +2620,33 @@ function findDuplicatePairs() {
 }
 
 function keepBoth(a, b) {
-  const ra = findRec('entries', a.id);
-  const rb = findRec('entries', b.id);
   const now = Date.now();
-  for (const [x, other] of [[ra, rb], [rb, ra]]) {
-    x.keep = [...(x.keep || []), other.id];
-    x._dirty = true;
-    x.updatedAt = now;
+  for (const [x, other] of [[a, b], [b, a]]) {
+    const rec = findRec(x.table, x.recId);
+    if (!rec) continue;
+    rec.keep = [...(rec.keep || []), other.id];
+    rec._dirty = true;
+    rec.updatedAt = now;
   }
   persist();
 }
 
-function dupCard(e, onDelete) {
-  const cat = catById(e.categoryId);
-  const [y, m, d] = e.date.split('-');
-  const isTransfer = e.kind === 'transfer';
-  const title = e.note || (isTransfer ? 'Umbuchung' : (cat ? cat.name : 'Ohne Kategorie'));
-  const sub = [cat && e.note ? cat.name : null, METHOD_LABELS[e.method] || null].filter(Boolean).join(' · ');
+/** Löschen bei einem Eintrag; bei einer Fixkosten-Buchung wird der Haken entfernt, der Eintrag bleibt. */
+function deleteDupItem(x) {
+  if (x.src === 'entry') { remove('entries', x.recId); return; }
+  const r = findRec('recurring', x.recId);
+  if (!r) return;
+  const act = { ...(r.actual || {}) };
+  delete act[x.ym];
+  update('recurring', r.id, { actual: act });
+}
+
+function dupCard(x, onDelete) {
+  const cat = catById(x.categoryId);
+  const [y, m, d] = x.date.split('-');
+  const isTransfer = x.kind === 'transfer';
+  const title = x.note || (isTransfer ? 'Umbuchung' : (cat ? cat.name : 'Ohne Kategorie'));
+  const sub = [cat && x.note ? cat.name : null, x.src === 'fixed' ? 'Fixkosten (gebucht)' : (METHOD_LABELS[x.method] || null)].filter(Boolean).join(' · ');
   return el('div', { class: 'dup-card' },
     el('div', { class: 'dup-head' },
       isTransfer ? dot(null, '#9E9E9E', '⇄') : dot(cat),
@@ -2622,8 +2655,9 @@ function dupCard(e, onDelete) {
         el('div', { class: 'muted small' }, sub))),
     el('div', { class: 'between' },
       el('span', { class: 'muted small' }, `${d}.${m}.${y}`),
-      el('strong', { class: e.kind === 'income' ? 'pos' : (isTransfer ? 'muted' : 'neg') }, money(e.amount))),
-    el('button', { type: 'button', class: 'wide', onclick: onDelete }, 'Diese löschen'));
+      el('strong', { class: x.kind === 'income' ? 'pos' : (isTransfer ? 'muted' : 'neg') }, money(x.amount))),
+    el('button', { type: 'button', class: 'wide', onclick: onDelete },
+      x.src === 'fixed' ? 'Als nicht gebucht setzen' : 'Diese löschen'));
 }
 
 function openDuplicateReview() {
@@ -2645,8 +2679,8 @@ function openDuplicateReview() {
     body.replaceChildren(
       el('p', { class: 'muted small' }, `Noch ${pairs.length} ${pairs.length === 1 ? 'Paar' : 'Paare'} zu prüfen. Gleicher Betrag, gleiche Art, im selben Monat.`),
       el('div', { class: 'dup-pair' },
-        dupCard(a, () => { remove('entries', a.id); paint(); }),
-        dupCard(b, () => { remove('entries', b.id); paint(); })),
+        dupCard(a, () => { deleteDupItem(a); paint(); }),
+        dupCard(b, () => { deleteDupItem(b); paint(); })),
       el('button', { type: 'button', class: 'wide', onclick: () => { keepBoth(a, b); paint(); } }, 'Beide behalten'));
   }
 
@@ -2981,7 +3015,13 @@ function currentAccent() {
   } catch (e) { return ''; }
 }
 
+function setBarColor(hex) {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', hex || '#4caf50');
+}
+
 function applyAccent(hex) {
+  setBarColor(hex);
   try {
     if (hex) localStorage.setItem(ACCENT_KEY, hex);
     else localStorage.removeItem(ACCENT_KEY);
