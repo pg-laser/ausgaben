@@ -815,6 +815,6 @@ nav#nav button.navadd { color: var(--muted); }
 .set-back { background: none; border: 0; color: #EB7A2B; font-weight: 700; font-size: 16px; padding: 6px 0; }
 .set-ver { text-align: center; margin-top: 14px; }
 nav#nav button[data-tab="settings"] svg { fill: none; stroke: currentColor; stroke-width: 1.7; width: 26px; height: 26px; }
-nav#nav button[data-tab="settings"].active { color: #EB7A2B; }
+nav#nav button[data-tab="settings"].active { color: var(--accent); }
 .rest-pill { white-space: nowrap; }
 .rest-ring > div:last-child { white-space: normal; max-width: 120px; }
