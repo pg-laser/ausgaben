@@ -643,8 +643,8 @@ function reminderNode() {
   const giro = stale.some(a => a.type === 'giro');
   return el('div', {
     class: 'banner',
-    onclick: () => { tab = 'accounts'; render(); },
-  }, `Bitte Kontostände aktualisieren: ${stale.map(a => a.name).join(', ')}${giro ? ' (neuer Kontoauszug fällig)' : ''}.`);
+    onclick: () => csvInput.click(),
+  }, `Bitte Kontostände aktualisieren: ${stale.map(a => a.name).join(', ')}${giro ? ' (neuer Kontoauszug fällig)' : ''}. Tippen zum Importieren.`);
 }
 
 // ---------- DOM-Hilfen ----------
@@ -949,11 +949,7 @@ function viewOverview() {
         el('div', { class: 'rest-ring' },
           el('div', { class: 'ring-stack' }, ringNode(pct), el('div', { class: 'ring-txt' }, incT ? `${pct} %` : '–')),
           el('div', { class: 'small muted' }, 'der Einnahmen verbraucht')))),
-    el('div', { class: 'hero' },
-      el('div', {},
-        el('div', { class: 'big tap', onclick: () => openBreakdown('expense', exp, 'Ausgaben') }, money(expT)),
-        el('div', { class: 'muted' }, 'Ausgaben in diesem Monat'),
-        openT ? el('div', { class: 'small muted' }, `davon noch offen: ${money(openT)}`) : null)),
+    openT ? el('div', { class: 'small muted open-note' }, `davon noch offen: ${money(openT)}`) : null,
     ...exp.map(s => catRow(s, topCat, () => openPostings('expense', s.id, s.name, s.color), openByCat.get(s.id))),
     exp.length ? null : el('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Monat.'));
 }
@@ -1067,6 +1063,7 @@ function viewHistory() {
   return el('div', {},
     monthNav(),
     monthSum,
+    el('button', { type: 'button', class: 'wide import-btn', onclick: () => csvInput.click() }, 'Kontoauszug importieren'),
     el('div', { class: 'pills' }, modeBox),
     el('div', { class: 'filters' }, q, catSel),
     banner,
@@ -1551,27 +1548,62 @@ function openSheet(title, build, live = false) {
   dlg.showModal();
 }
 
-function viewSettings() {
-  const section = (title, ...nodes) => el('div', { class: 'set-group' },
-    el('div', { class: 'label set-title' }, title),
-    el('div', { class: 'tiles' }, ...nodes));
-  return el('div', {},
-    el('h2', {}, 'Einstellungen'),
-    section('Konten und Import',
-      tile('Konten', `${live('accounts').length} Konten`, () => viewAccounts(), false),
-      tile('Zuordnungsregeln', `${live('rules').length} Regeln aus Importen`, rulesSection)),
-    section('Buchungen',
+/** Hauptrubriken der Einstellungen: jede Zeile öffnet eine Unterseite. */
+let settingsGroup = null;
+const SETTINGS_GROUPS = {
+  konten: {
+    title: 'Konten und Import', sub: 'Konten, Zuordnungsregeln',
+    tiles: () => [
+      tile('Konten', `${live('accounts').length} Konten`, () => viewAccounts()),
+      tile('Zuordnungsregeln', `${live('rules').length} Regeln aus Importen`, rulesSection),
+    ],
+  },
+  buchungen: {
+    title: 'Buchungen', sub: 'Kategorien, Fixkosten, doppelte Prüfung',
+    tiles: () => [
       tile('Kategorien und Einnahmequellen', `${live('categories').length} Einträge`, categoriesSection, true),
       tile('Fixkosten', `${live('recurring').length} Einträge`, () => viewFixed()),
-      tile('Doppelte Fixkosten prüfen', `${findFixedDuplicates().length} gefunden`, duplicatesSection)),
-    section('Daten',
+      tile('Doppelte Fixkosten prüfen', `${findFixedDuplicates().length} gefunden`, duplicatesSection),
+    ],
+  },
+  daten: {
+    title: 'Daten', sub: 'Synchronisation, Sichern, CSV',
+    tiles: () => [
       tile('Synchronisation', sync.url ? 'eingerichtet' : 'nicht eingerichtet', syncSection),
-      tile('Daten sichern', 'Sicherung, Wiederherstellen, CSV', dataSection)),
-    section('Darstellung und App',
+      tile('Daten sichern', 'Sicherung, Wiederherstellen, CSV', dataSection),
+    ],
+  },
+  app: {
+    title: 'Darstellung und App', sub: 'Design, Version, App neu laden',
+    tiles: () => [
       tile('Darstellung', 'Automatisch, hell oder dunkel', themeSection),
       tile('App neu laden', `Version ${APP_VERSION}`, () => el('div', {},
         el('p', { class: 'muted small' }, 'Wie Strg+F5: holt die neueste Version aufs Handy. Deine Daten bleiben erhalten.'),
-        el('div', { class: 'row-buttons' }, el('button', { onclick: hardReload }, 'App neu laden'))))));
+        el('div', { class: 'row-buttons' }, el('button', { onclick: hardReload }, 'App neu laden')))),
+    ],
+  },
+};
+
+function viewSettings() {
+  const group = settingsGroup && SETTINGS_GROUPS[settingsGroup];
+  if (group) {
+    return el('div', {},
+      el('button', { type: 'button', class: 'set-back', onclick: () => { settingsGroup = null; render(); } }, '← Einstellungen'),
+      el('h2', {}, group.title),
+      el('div', { class: 'tiles' }, ...group.tiles()));
+  }
+  const row = (key) => {
+    const g = SETTINGS_GROUPS[key];
+    return el('button', { type: 'button', class: 'set-row', onclick: () => { settingsGroup = key; render(); window.scrollTo(0, 0); } },
+      el('div', { class: 'set-txt' },
+        el('div', { class: 'set-title' }, g.title),
+        el('div', { class: 'set-sub' }, g.sub)),
+      el('span', { class: 'set-chev', 'aria-hidden': 'true' }, '›'));
+  };
+  return el('div', {},
+    el('h2', {}, 'Einstellungen'),
+    el('div', { class: 'set-card' }, row('konten'), row('buchungen'), row('daten'), row('app')),
+    el('p', { class: 'muted small set-ver' }, `Version ${APP_VERSION}`));
 }
 
 function categoriesSection() {
@@ -1801,18 +1833,23 @@ function recurrenceFields(init) {
   };
 }
 
-/** Neue Buchung: Schritt 1 Betrag mit Rechentasten, Schritt 2 Details. Einzelbuchung oder Fixkosten. */
-function openEntryWizard(presetFixed) {
-  let kind = 'expense';
-  let fixed = !!presetFixed;
-  let expr = '';
-  let categoryId = null;
-  let method = 'card';
+/** Neue Buchung: Schritt 1 Betrag, Schritt 2 Details. Bearbeiten zeigt beides untereinander auf einer Tafel. */
+function openEntryWizard(presetFixed, existing) {
+  const isEdit = !!existing;
+  const table = isEdit ? existing.table : null;
+  const rec = isEdit ? existing.rec : null;
+  let fixed = isEdit ? table === 'recurring' : !!presetFixed;
+  let kind = isEdit ? rec.kind : 'expense';
+  let expr = isEdit ? centsToInput(rec.amount) : '';
+  let categoryId = isEdit ? rec.categoryId : null;
+  let method = isEdit && rec.method ? rec.method : (kind === 'income' ? 'transfer' : 'card');
   let step = 1;
 
-  const noteInput = field({ type: 'text', placeholder: 'Notiz (optional)' });
-  const dateInput = field({ type: 'date', value: dateIn(currentYm, todayDay()) });
-  const rec = recurrenceFields({ startYm: currentYm, day: todayDay() });
+  const noteInput = field({ type: 'text', placeholder: 'Notiz (optional)', value: isEdit ? (rec.note || '') : '' });
+  const dateInput = field({ type: 'date', value: isEdit && !fixed ? rec.date : dateIn(currentYm, todayDay()) });
+  const recFields = recurrenceFields(isEdit && fixed
+    ? { interval: rec.interval, slot: rec.slot, startYm: rec.startYm, endYm: rec.endYm, day: rec.day }
+    : { startYm: currentYm, day: todayDay() });
   const accountSel = el('select', { class: 'input', ...LOCK },
     ...live('accounts').map(x => el('option', { value: x.id }, x.name)));
   const accountRow = el('div', {}, el('div', { class: 'label' }, 'Konto'), accountSel);
@@ -1823,13 +1860,18 @@ function openEntryWizard(presetFixed) {
     paintAmount();
     goStep(2);
   } }, 'Weiter →');
+  const kindBox = el('div', {});
   const pill = el('button', { type: 'button', class: 'wiz-pill', onclick: () => goStep(1) });
   const grid = el('div', { class: 'wiz-cats' });
   const methodBox = el('div', {});
   const artBox = el('div', {});
   const dateRow = el('div', {}, el('div', { class: 'label' }, 'Datum'), dateInput);
-  const fixedRow = el('div', {}, rec.node);
-  const saveBtn = el('button', { type: 'button', class: 'primary wide' }, 'Eintrag speichern');
+  const fixedRow = el('div', {}, recFields.node);
+  const saveBtn = el('button', { type: 'button', class: 'primary wide' }, isEdit ? 'Speichern' : 'Eintrag speichern');
+  const delBtn = isEdit ? el('button', { type: 'button', class: 'wide', onclick: () => {
+    const q = fixed ? 'Diese Fixkosten dauerhaft entfernen?' : 'Eintrag löschen?';
+    if (confirm(q)) { dlg.close(); remove(table, rec.id); }
+  } }, fixed ? 'Fixkosten löschen' : 'Eintrag löschen') : null;
 
   const OPS = /[+−×÷]/;
   const KEYS = ['1', '2', '3', '+', '4', '5', '6', '−', '7', '8', '9', '×', ',', '0', '⌫', '÷'];
@@ -1865,9 +1907,26 @@ function openEntryWizard(presetFixed) {
     pill.textContent = `${label} • ${money(evalExpr(expr))}`;
   }
 
+  function paintKind() {
+    const opts = fixed
+      ? [['expense', 'Ausgabe'], ['income', 'Einnahme']]
+      : [['expense', 'Ausgabe'], ['income', 'Einnahme'], ['refund', 'Erstattung']];
+    if (!opts.some(o => o[0] === kind)) kind = 'expense';
+    kindBox.replaceChildren(segControl(opts, kind, v => {
+      kind = v;
+      categoryId = null;
+      method = kind === 'income' ? 'transfer' : 'card';
+      paintMethod();
+      paintGrid();
+      paintPill();
+      validate();
+    }));
+  }
+
   function paintGrid() {
+    const catKind = kind === 'income' ? 'income' : 'expense';
     grid.replaceChildren(...live('categories')
-      .filter(c => c.kind === kind)
+      .filter(c => c.kind === catKind)
       .map(c => el('button', {
         type: 'button',
         class: 'wiz-cat' + (categoryId === c.id ? ' on' : ''),
@@ -1886,10 +1945,12 @@ function openEntryWizard(presetFixed) {
   }
 
   function paintArt() {
+    artBox.hidden = isEdit;
     artBox.replaceChildren(
       el('div', { class: 'label' }, 'Art'),
       segControl([['single', 'Einzelbuchung'], ['fixed', 'Fixkosten']], fixed ? 'fixed' : 'single', v => {
         fixed = v === 'fixed';
+        paintKind();
         paintMode();
         paintPill();
         validate();
@@ -1899,24 +1960,15 @@ function openEntryWizard(presetFixed) {
   function paintMode() {
     dateRow.hidden = fixed;
     fixedRow.hidden = !fixed;
-    saveBtn.textContent = fixed ? 'Fixkosten speichern' : 'Eintrag speichern';
+    saveBtn.textContent = isEdit ? 'Speichern' : (fixed ? 'Fixkosten speichern' : 'Eintrag speichern');
   }
 
   function validate() {
-    saveBtn.disabled = !(evalExpr(expr) > 0 && categoryId !== null && (!fixed || rec.startInput.value));
+    saveBtn.disabled = !(evalExpr(expr) > 0 && categoryId !== null && (!fixed || recFields.startInput.value));
   }
 
-  const toggle = kindToggle(kind, v => {
-    kind = v;
-    categoryId = null;
-    method = kind === 'income' ? 'transfer' : 'card';
-    paintMethod();
-    paintGrid();
-    paintPill();
-    validate();
-  });
-
   function goStep(n) {
+    if (isEdit) return;
     step = n;
     step1.hidden = n !== 1;
     step2.hidden = n !== 2;
@@ -1932,16 +1984,19 @@ function openEntryWizard(presetFixed) {
       accountId: accountSel.value || null,
       note: noteInput.value.trim(),
     };
+    const recFieldsData = {
+      day: clampDay(recFields.dayInput.value),
+      startYm: recFields.startInput.value,
+      endYm: recFields.endInput.value || null,
+      interval: recFields.interval,
+      slot: recFields.interval === 'monthly' ? null : recFields.slot,
+    };
     dlg.close();
-    if (fixed) {
-      add('recurring', {
-        ...base,
-        day: clampDay(rec.dayInput.value),
-        startYm: rec.startInput.value,
-        endYm: rec.endInput.value || null,
-        interval: rec.interval,
-        slot: rec.interval === 'monthly' ? null : rec.slot,
-      });
+    if (isEdit) {
+      if (fixed) update('recurring', rec.id, { ...base, ...recFieldsData });
+      else update('entries', rec.id, { ...base, date: dateInput.value || rec.date });
+    } else if (fixed) {
+      add('recurring', { ...base, ...recFieldsData });
     } else {
       add('entries', { ...base, date: dateInput.value || dateIn(currentYm, todayDay()) });
     }
@@ -1952,7 +2007,7 @@ function openEntryWizard(presetFixed) {
       el('span', { class: 'wiz-spacer' }),
       el('div', { class: 'wiz-title' }, el('h2', {}, 'Betrag eingeben'), el('span', { class: 'wiz-badge' }, '1/2')),
       el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Schließen', onclick: () => dlg.close() }, '✕')),
-    toggle.node,
+    kindBox,
     display,
     hint,
     keypad,
@@ -1975,155 +2030,43 @@ function openEntryWizard(presetFixed) {
     noteInput,
     saveBtn);
 
-  const dlg = el('dialog', { class: 'sheet wizard' }, step1, step2);
+  // Bearbeiten: alles untereinander auf einer Tafel
+  const editStack = el('div', { class: 'wiz-step edit-stack' },
+    el('h2', {}, fixed ? 'Fixkosten bearbeiten' : 'Eintrag bearbeiten'),
+    kindBox,
+    display,
+    hint,
+    keypad,
+    el('div', { class: 'label' }, 'Kategorie oder Einnahmequelle'),
+    grid,
+    methodBox,
+    accountRow,
+    dateRow,
+    fixedRow,
+    el('div', { class: 'label' }, 'Notiz'),
+    noteInput,
+    delBtn,
+    saveBtn);
+
+  const dlg = el('dialog', { class: 'sheet wizard' + (isEdit ? ' is-edit' : '') },
+    ...(isEdit ? [editStack] : [step1, step2]));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   paintAmount();
+  paintKind();
   paintArt();
   paintMethod();
   paintGrid();
   paintPill();
   paintMode();
-  accountSel.value = defaultAccountId(method);
-  goStep(1);
+  accountSel.value = isEdit && rec.accountId ? rec.accountId : defaultAccountId(method);
+  if (!isEdit) goStep(1);
   dlg.showModal();
 }
 
-/** Bearbeiten: alles untereinander auf einer Tafel, mit Löschen. Fixkosten und Buchungen gleich aufgebaut. */
-function openEntryForm(existing) {
-  const table = existing.table;
-  const rec = existing.rec;
-  const isFixed = table === 'recurring';
-  let kind = rec.kind;
-  let categoryId = rec.categoryId;
-  let method = rec.method || (kind === 'income' ? 'transfer' : 'card');
-
-  const amountInput = field({ type: 'text', inputmode: 'decimal', placeholder: '0,00', value: centsToInput(rec.amount) });
-  const noteInput = field({ type: 'text', placeholder: 'Notiz (optional)', value: rec.note || '' });
-  const dateInput = field({ type: 'date', value: rec.date || '' });
-  const recFields = isFixed
-    ? recurrenceFields({ interval: rec.interval, slot: rec.slot, startYm: rec.startYm, endYm: rec.endYm, day: rec.day })
-    : null;
-  const kindBox = el('div', {});
-  const chips = el('div', { class: 'chips' });
-  const methodBox = el('div', {});
-  const accountSel = el('select', { class: 'input', ...LOCK },
-    ...live('accounts').map(x => el('option', { value: x.id }, x.name)));
-  accountSel.value = rec.accountId || defaultAccountId(method);
-  const saveBtn = el('button', { type: 'button', class: 'primary' }, 'Speichern');
-
-  function drawKind() {
-    const opts = isFixed
-      ? [['expense', 'Ausgabe'], ['income', 'Einnahme']]
-      : [['expense', 'Ausgabe'], ['income', 'Einnahme'], ['refund', 'Erstattung']];
-    kindBox.replaceChildren(segControl(opts, kind, v => {
-      kind = v;
-      categoryId = null;
-      method = kind === 'income' ? 'transfer' : 'card';
-      drawChips();
-      drawMethod();
-      validate();
-    }));
-  }
-
-  function drawChips() {
-    const catKind = kind === 'income' ? 'income' : 'expense';
-    chips.replaceChildren(...live('categories')
-      .filter(c => c.kind === catKind)
-      .map(c => {
-        const on = categoryId === c.id;
-        return el('button', {
-          type: 'button',
-          class: 'chip' + (on ? ' on' : ''),
-          style: on
-            ? { background: c.color, borderColor: c.color, color: '#fff' }
-            : { borderColor: c.color },
-          onclick: () => { categoryId = c.id; drawChips(); validate(); },
-        }, c.name);
-      }));
-  }
-
-  function drawMethod() {
-    const options = kind === 'income'
-      ? [['transfer', 'Überweisung'], ['cash', 'Bar']]
-      : [['card', 'Karte'], ['cash', 'Bar']];
-    if (!options.some(o => o[0] === method)) method = options[0][0];
-    methodBox.replaceChildren(
-      el('div', { class: 'label' }, kind === 'income' ? 'Eingang über' : 'Bezahlt mit'),
-      segControl(options, method, v => { method = v; accountSel.value = defaultAccountId(method); }));
-  }
-
-  function validate() {
-    saveBtn.disabled = !(parseCents(amountInput.value) > 0 && categoryId !== null && (!isFixed || recFields.startInput.value));
-  }
-
-  amountInput.addEventListener('input', validate);
-  if (recFields) recFields.startInput.addEventListener('input', validate);
-
-  saveBtn.addEventListener('click', () => {
-    const base = {
-      kind,
-      amount: parseCents(amountInput.value),
-      categoryId,
-      method,
-      accountId: accountSel.value || null,
-      note: noteInput.value.trim(),
-    };
-    dlg.close();
-    if (isFixed) {
-      update('recurring', rec.id, {
-        ...base,
-        day: clampDay(recFields.dayInput.value),
-        startYm: recFields.startInput.value,
-        endYm: recFields.endInput.value || null,
-        interval: recFields.interval,
-        slot: recFields.interval === 'monthly' ? null : recFields.slot,
-      });
-    } else {
-      update('entries', rec.id, { ...base, date: dateInput.value || rec.date });
-    }
-  });
-
-  const delBtn = el('button', { type: 'button', class: 'wide', style: { color: 'var(--danger)' }, onclick: () => {
-    const question = isFixed ? 'Diese Fixkosten dauerhaft entfernen?' : 'Eintrag löschen?';
-    if (confirm(question)) { dlg.close(); remove(table, rec.id); }
-  } }, isFixed ? 'Fixkosten löschen' : 'Eintrag löschen');
-
-  const dlg = el('dialog', { class: 'sheet sheet-scroll' },
-    el('h2', {}, isFixed ? 'Fixkosten bearbeiten' : 'Eintrag bearbeiten'),
-    el('div', { class: 'label' }, 'Art'),
-    kindBox,
-    el('div', { class: 'label' }, 'Betrag in €'),
-    amountInput,
-    el('div', { class: 'label' }, 'Kategorie oder Einnahmequelle'),
-    chips,
-    methodBox,
-    accountRow(accountSel),
-    el('div', { class: 'label' }, 'Notiz'),
-    noteInput,
-    isFixed ? recFields.node : el('div', {}, el('div', { class: 'label' }, 'Datum'), dateInput),
-    delBtn,
-    el('div', { class: 'actions' },
-      el('button', { type: 'button', onclick: () => dlg.close() }, 'Abbrechen'),
-      saveBtn));
-
-  dlg.addEventListener('close', () => dlg.remove());
-  document.body.append(dlg);
-  drawKind();
-  drawChips();
-  drawMethod();
-  validate();
-  dlg.showModal();
-}
-
-function accountRow(select) {
-  return el('div', {}, el('div', { class: 'label' }, 'Konto'), select);
-}
-
-/** Einstieg: Bearbeiten öffnet die Tafel, neue Buchungen der Zwei-Schritt-Assistent. */
+/** Einstieg: Eintrag antippen öffnet dieselbe Tafel zum Bearbeiten, „+“ den neuen Assistenten. */
 function openEntryDialog(existing, presetFixed) {
-  if (existing) return openEntryForm(existing);
-  return openEntryWizard(!!presetFixed);
+  return openEntryWizard(!!presetFixed, existing || null);
 }
 
 /** Vorschläge für Symbol und Farbe anhand des Namens. Der erste Treffer gewinnt. */

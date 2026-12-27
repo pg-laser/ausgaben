@@ -795,3 +795,26 @@ nav#nav button.navadd { color: var(--muted); }
 .wiz-cat span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; line-height: 1.15; font-size: 13px; max-width: 100%; }
 .swipe-bg { padding-left: 0; }
 .swipe-txt { display: block; padding-left: 14px; white-space: nowrap; }
+
+/* ---- v19 Feinschliff: Übersicht, Eingabe, Einstellungen, Zahnrad ---- */
+.rest-row { flex-wrap: nowrap; }
+.rest-ring { margin-left: auto; flex-shrink: 0; }
+.rest-ring .ring-label, .rest-ring > div:last-child { font-size: 12px; white-space: nowrap; }
+.open-note { margin: 2px 4px 4px; }
+.import-btn { margin: 6px 0 8px; }
+.wizard.is-edit { display: block; overflow-y: auto; }
+.wizard.is-edit .wiz-step.edit-stack { display: flex; flex-direction: column; gap: 8px; }
+.wizard.is-edit .edit-stack h2 { margin: 0 0 4px; }
+.set-card { background: var(--card, #131722); border-radius: 18px; overflow: hidden; margin-top: 10px; }
+.set-row { display: flex; align-items: center; width: 100%; padding: 16px 18px; background: none; border: 0; border-bottom: 1px solid rgba(148, 163, 184, .16); color: inherit; text-align: left; }
+.set-row:last-child { border-bottom: 0; }
+.set-txt { flex: 1; min-width: 0; }
+.set-title { font-size: 16px; font-weight: 700; }
+.set-sub { font-size: 13px; color: var(--muted, #94A3B8); margin-top: 2px; }
+.set-chev { font-size: 26px; color: #EB7A2B; margin-left: 8px; line-height: 1; }
+.set-back { background: none; border: 0; color: #EB7A2B; font-weight: 700; font-size: 16px; padding: 6px 0; }
+.set-ver { text-align: center; margin-top: 14px; }
+nav#nav button[data-tab="settings"] svg { fill: none; stroke: currentColor; stroke-width: 1.7; width: 26px; height: 26px; }
+nav#nav button[data-tab="settings"].active { color: #EB7A2B; }
+.rest-pill { white-space: nowrap; }
+.rest-ring > div:last-child { white-space: normal; max-width: 120px; }
