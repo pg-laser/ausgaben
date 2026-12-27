@@ -1552,21 +1552,26 @@ function openSheet(title, build, live = false) {
 }
 
 function viewSettings() {
+  const section = (title, ...nodes) => el('div', { class: 'set-group' },
+    el('div', { class: 'label set-title' }, title),
+    el('div', { class: 'tiles' }, ...nodes));
   return el('div', {},
     el('h2', {}, 'Einstellungen'),
-    el('p', { class: 'muted small' }, `App-Version ${APP_VERSION} · Synchronisation: ${syncMsg}`),
-    el('div', { class: 'row-buttons' }, el('button', { onclick: hardReload }, 'App neu laden')),
-    el('p', { class: 'muted small' }, 'Wie Strg+F5: holt die neueste Version aufs Handy. Deine Daten bleiben erhalten.'),
-    el('div', { class: 'row-buttons' },
-      el('button', { onclick: () => goTab('fixed') }, 'Fixkosten'),
-      el('button', { onclick: () => goTab('accounts') }, 'Konten')),
-    el('div', { class: 'tiles' },
+    section('Konten und Import',
+      tile('Konten', `${live('accounts').length} Konten`, () => viewAccounts(), false),
+      tile('Zuordnungsregeln', `${live('rules').length} Regeln aus Importen`, rulesSection)),
+    section('Buchungen',
       tile('Kategorien und Einnahmequellen', `${live('categories').length} Einträge`, categoriesSection, true),
-      tile('Zuordnungsregeln', `${live('rules').length} Regeln aus Importen`, rulesSection),
-      tile('Darstellung', 'Automatisch, hell oder dunkel', themeSection),
+      tile('Fixkosten', `${live('recurring').length} Einträge`, () => viewFixed()),
+      tile('Doppelte Fixkosten prüfen', `${findFixedDuplicates().length} gefunden`, duplicatesSection)),
+    section('Daten',
       tile('Synchronisation', sync.url ? 'eingerichtet' : 'nicht eingerichtet', syncSection),
-      tile('Doppelte Fixkosten prüfen', `${findFixedDuplicates().length} gefunden`, duplicatesSection),
-      tile('Daten sichern', 'Sicherung, Wiederherstellen, CSV', dataSection)));
+      tile('Daten sichern', 'Sicherung, Wiederherstellen, CSV', dataSection)),
+    section('Darstellung und App',
+      tile('Darstellung', 'Automatisch, hell oder dunkel', themeSection),
+      tile('App neu laden', `Version ${APP_VERSION}`, () => el('div', {},
+        el('p', { class: 'muted small' }, 'Wie Strg+F5: holt die neueste Version aufs Handy. Deine Daten bleiben erhalten.'),
+        el('div', { class: 'row-buttons' }, el('button', { onclick: hardReload }, 'App neu laden'))))));
 }
 
 function categoriesSection() {
