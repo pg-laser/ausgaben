@@ -695,3 +695,75 @@ nav#nav button.navadd { color: var(--muted); }
 /* ---- v15: Farbpalette, Vorschläge, lebende Fenster ---- */
 .pick-grid.cols4 { grid-template-columns: repeat(4, 1fr); }
 .sugg { margin-top: 4px; }
+
+
+/* ---- v17: Gemini-Optik ---- */
+.dot-glyph { filter: none; color: inherit; font-size: 18px; line-height: 1; }
+.dot.ico .ico-svg { color: inherit; }
+.summary { padding: 14px 16px; border-radius: 16px; }
+.summary .sum-row { display: flex; justify-content: space-between; align-items: baseline; }
+.summary .lbl { color: var(--muted); }
+.summary .pos { color: #10B981; }
+.summary .neg { color: #F87171; }
+.gbar { height: 8px; border-radius: 6px; background: rgba(148, 163, 184, .18); overflow: hidden; margin: 6px 0 12px; }
+.gbar-in { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #059669, #10B981); }
+.gbar-out { height: 100%; border-radius: 6px; background: linear-gradient(90deg, #F87171, #FBBF24); }
+.rest-pill { display: inline-block; padding: 8px 14px; border-radius: 12px; font-weight: 600; }
+.rest-pill.pos { background: rgba(16, 185, 129, .14); color: #10B981; }
+.rest-pill.neg { background: rgba(248, 113, 113, .14); color: #F87171; }
+.hero { display: flex; justify-content: space-between; align-items: center; margin: 16px 2px 6px; gap: 12px; }
+.hero .big { font-size: 34px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ring-wrap { display: flex; flex-direction: column; align-items: center; width: 110px; }
+.ring-stack { position: relative; width: 64px; height: 64px; }
+.ring { width: 64px; height: 64px; display: block; }
+.ring-txt { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; }
+.ring-label { text-align: center; margin-top: 4px; }
+.cat { border-radius: 16px; padding: 12px 14px; margin-top: 8px; }
+.cat .progress { height: 6px; border-radius: 6px; }
+.month-sum { text-align: center; font-size: 13px; color: var(--muted); margin: 4px 0 10px; font-variant-numeric: tabular-nums; }
+.pills .seg { background: transparent; box-shadow: none; border: none; padding: 0; gap: 8px; display: flex; flex-wrap: wrap; }
+.pills .seg-btn { border-radius: 999px; border: 1px solid rgba(148, 163, 184, .25); background: transparent; padding: 8px 14px; color: var(--muted); }
+.pills .seg-btn.on { background: rgba(16, 185, 129, .15); border-color: #10B981; color: #10B981; }
+.dup-banner { width: 100%; display: flex; align-items: center; gap: 8px; margin: 10px 0; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(16, 185, 129, .4); background: rgba(16, 185, 129, .08); color: #10B981; font-weight: 600; text-align: left; }
+.day-card { background: var(--card); border: 1px solid rgba(148, 163, 184, .18); border-radius: 16px; padding: 10px 14px; margin: 10px 0; }
+.day-card .day-head { font-size: 13px; color: var(--muted); margin-bottom: 2px; }
+.day-card .entry { padding: 10px 0; }
+.day-card .entry + .entry { border-top: 1px solid rgba(148, 163, 184, .14); }
+.entry.pending { opacity: .55; }
+.overdue { color: #F87171 !important; }
+.wizard { max-height: 92vh; display: flex; flex-direction: column; }
+.wiz-step[hidden] { display: none; }
+.wiz-step { display: flex; flex-direction: column; gap: 10px; }
+.wiz-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wiz-spacer { width: 36px; }
+.wiz-title { display: flex; align-items: center; gap: 8px; }
+.wiz-title h2 { margin: 0; font-size: 20px; }
+.wiz-badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: rgba(16, 185, 129, .15); color: #10B981; }
+.icon-btn { width: 36px; height: 36px; border-radius: 12px; border: 1px solid rgba(148, 163, 184, .25); background: transparent; color: inherit; font-size: 16px; padding: 0; }
+.amt-display { border: 1.5px solid rgba(16, 185, 129, .7); box-shadow: 0 0 18px rgba(16, 185, 129, .25); border-radius: 16px; padding: 14px; font-size: 32px; font-weight: 700; min-height: 88px; font-variant-numeric: tabular-nums; word-break: break-all; }
+.keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.keypad button { height: 52px; border-radius: 14px; border: 1px solid rgba(148, 163, 184, .18); background: var(--input, #1A2030); color: inherit; font-size: 20px; font-weight: 600; }
+.keypad button.op { color: #10B981; }
+.keypad button.del { color: #F87171; }
+.wiz-pill { width: 100%; text-align: left; padding: 12px 14px; border-radius: 16px; border: 1px solid rgba(148, 163, 184, .18); background: var(--card); color: inherit; font-weight: 600; }
+.wiz-cats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.wiz-cat { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 14px; border: 1px solid rgba(148, 163, 184, .18); background: var(--input, #1A2030); color: inherit; text-align: left; font-size: 13px; min-width: 0; }
+.wiz-cat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wiz-cat.on { border-color: #10B981; background: rgba(16, 185, 129, .12); }
+.wiz-cat .dot.ico { width: 30px !important; height: 30px !important; min-width: 30px; }
+.wiz-cat .dot.ico .ico-svg { width: 16px; height: 16px; }
+
+/* ---- v17: Feinschliff Verlauf ---- */
+.pills .seg { display: grid !important; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.pills .seg-btn { padding: 8px 4px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dup-banner { font-size: 14px; white-space: nowrap; }
+.dup-banner .grow { white-space: normal; }
+.keypad button { background: rgba(148, 163, 184, .14); color: var(--text); }
+.keypad button.op { color: #10B981; }
+.keypad button.del { color: #F87171; }
+.wiz-cat { background: rgba(148, 163, 184, .10); color: var(--text); }
+.wiz-cat.on { background: rgba(16, 185, 129, .14); }
+
+/* ---- v17: Kategorie-Kacheln im Assistenten: Text nicht abschneiden ---- */
+.wiz-cat { padding: 10px 8px; gap: 6px; min-width: 0; }
+.wiz-cat span, .wiz-cat .wiz-cat-label { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15; font-size: 14px; }

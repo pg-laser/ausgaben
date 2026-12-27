@@ -196,7 +196,7 @@ const OLD_ICON_MAP = {
   '🧾': 'receipt',
 };
 const ICONS = Object.keys(ICON_SVG);
-const APP_VERSION = 'v16';
+const APP_VERSION = 'v17';
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const ACCOUNT_TYPES = { giro: 'Girokonto', tagesgeld: 'Tagesgeld', depot: 'Depot', bargeld: 'Bargeld' };
 const METHOD_LABELS = { card: 'Karte', cash: 'Bar', transfer: 'Überweisung' };
@@ -505,17 +505,21 @@ function rhythmLabel(r) {
 }
 
 function monthEntries(ym) {
+  const today = todayIso();
   const tx = live('entries')
     .filter(e => ymOf(e) === ym)
-    .map(e => ({ id: e.id, fixed: false, kind: e.kind, amount: e.amount, categoryId: e.categoryId, note: e.note, date: e.date, method: e.method }));
+    .map(e => ({ id: e.id, fixed: false, pending: false, overdue: false, kind: e.kind, amount: e.amount, categoryId: e.categoryId, note: e.note, date: e.date, method: e.method }));
   const fixed = live('recurring')
     .filter(r => recurringDue(r, ym))
     .map(r => {
       const act = r.actual && r.actual[ym];
+      const date = act ? act.date : dateIn(ym, r.day);
       return {
         id: r.id, fixed: true, kind: r.kind,
         amount: act ? act.cents : r.amount, categoryId: r.categoryId, note: r.note, method: r.method,
-        date: act ? act.date : dateIn(ym, r.day),
+        date,
+        pending: !act,                  // noch nicht im Kontoauszug
+        overdue: !act && date < today,  // fällig, aber noch nicht gebucht
       };
     });
   return [...tx, ...fixed].sort((a, b) => b.date.localeCompare(a.date));
@@ -667,12 +671,13 @@ function iconSvg(name) {
 }
 
 /** Kreis mit Symbol: überall gleich groß. Ohne Symbol steht der Anfangsbuchstabe drin. */
+/** Kreis mit Symbol, sanft getönt in der Kategoriefarbe. Einheitlich groß. */
 function iconDot(color, icon, fallbackName) {
   let glyph;
   if (icon && ICON_SVG[icon]) glyph = iconSvg(icon);
   else if (icon) glyph = el('span', { class: 'dot-glyph' }, icon);
   else glyph = el('span', { class: 'dot-glyph' }, fallbackName && fallbackName.trim() ? fallbackName.trim().charAt(0).toUpperCase() : '•');
-  return el('span', { class: 'dot ico', style: { background: color } }, glyph);
+  return el('span', { class: 'dot ico', style: { background: color + '26', color, boxShadow: `inset 0 0 0 1.5px ${color}aa` } }, glyph);
 }
 
 function dot(cat, color, label) {
@@ -867,6 +872,16 @@ function dayHead(label, signed) {
 
 // ---------- Übersicht ----------
 
+/** Fortschrittsring für den Anteil der Ausgaben an den Einnahmen. */
+function ringNode(pct) {
+  const r = 26;
+  const c = 2 * Math.PI * r;
+  const p = Math.max(0, Math.min(pct, 100)) / 100;
+  return svgEl('svg', { viewBox: '0 0 64 64', class: 'ring' },
+    svgEl('circle', { cx: 32, cy: 32, r, fill: 'none', stroke: 'rgba(148,163,184,.25)', 'stroke-width': 6 }),
+    svgEl('circle', { cx: 32, cy: 32, r, fill: 'none', stroke: pct > 100 ? '#F87171' : '#10B981', 'stroke-width': 6, 'stroke-linecap': 'round', 'stroke-dasharray': `${c * p} ${c}`, transform: 'rotate(-90 32 32)' }));
+}
+
 function viewOverview() {
   const entries = monthEntries(currentYm);
   const inc = segsOf(entries, 'income');
@@ -876,20 +891,37 @@ function viewOverview() {
   const rest = incT - expT;
   const max = Math.max(incT, expT, 1);
   const topCat = exp.length ? Math.max(...exp.map(s => s.cents)) : 1;
+  // Offene Fixkosten zählen in den Summen mit, werden aber gesondert ausgewiesen
+  const pendingExp = entries.filter(e => e.kind === 'expense' && e.pending);
+  const openT = pendingExp.reduce((s, e) => s + e.amount, 0);
+  const openByCat = new Map();
+  for (const e of pendingExp) {
+    const o = openByCat.get(e.categoryId) || { cents: 0, overdue: false };
+    o.cents += e.amount;
+    o.overdue = o.overdue || e.overdue;
+    openByCat.set(e.categoryId, o);
+  }
+  const pct = incT > 0 ? Math.round(expT / incT * 100) : 0;
 
   return el('div', {},
     monthNav(),
     el('div', { class: 'card summary' },
       el('div', { class: 'sum-row tap', onclick: () => openBreakdown('expense', inc, 'Einnahmen') },
-        el('span', {}, 'Einnahmen'), el('strong', {}, money(incT))),
+        el('span', { class: 'lbl' }, 'Einnahmen'), el('strong', { class: 'pos' }, money(incT))),
       el('div', { class: 'gbar' }, el('div', { class: 'gbar-in', style: { width: (incT / max * 100) + '%' } })),
       el('div', { class: 'sum-row tap', onclick: () => openBreakdown('expense', exp, 'Ausgaben') },
-        el('span', {}, 'Ausgaben'), el('strong', {}, money(expT))),
+        el('span', { class: 'lbl' }, 'Ausgaben'), el('strong', { class: 'neg' }, money(expT))),
       el('div', { class: 'gbar' }, el('div', { class: 'gbar-out', style: { width: (expT / max * 100) + '%' } })),
       el('div', { class: 'rest-pill ' + (rest >= 0 ? 'pos' : 'neg') }, `Übrig: ${money(rest)}`)),
-    el('div', { class: 'big tap', onclick: () => openBreakdown('expense', exp, 'Ausgaben') }, money(expT)),
-    el('div', { class: 'muted' }, 'Ausgaben in diesem Monat'),
-    ...exp.map(s => catRow(s, topCat, () => openPostings('expense', s.id, s.name, s.color))),
+    el('div', { class: 'hero' },
+      el('div', {},
+        el('div', { class: 'big tap', onclick: () => openBreakdown('expense', exp, 'Ausgaben') }, money(expT)),
+        el('div', { class: 'muted' }, 'Ausgaben in diesem Monat'),
+        openT ? el('div', { class: 'small muted' }, `davon noch offen: ${money(openT)}`) : null),
+      el('div', { class: 'ring-wrap' },
+        el('div', { class: 'ring-stack' }, ringNode(pct), el('div', { class: 'ring-txt' }, incT ? `${pct} %` : '–')),
+        el('div', { class: 'small muted ring-label' }, 'der Einnahmen verbraucht'))),
+    ...exp.map(s => catRow(s, topCat, () => openPostings('expense', s.id, s.name, s.color), openByCat.get(s.id))),
     exp.length ? null : el('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Monat.'));
 }
 
@@ -921,7 +953,7 @@ function legend(title, segs) {
       el('span', {}, money(s.cents)))));
 }
 
-function catRow(seg, total, onTap) {
+function catRow(seg, total, onTap, open) {
   const pct = total ? (seg.cents / total) * 100 : 0;
   let progressPct = pct;
   let budgetLine = null;
@@ -932,6 +964,10 @@ function catRow(seg, total, onTap) {
     budgetLine = el('div', { class: over ? 'small neg' : 'muted small' },
       `${money(seg.cents)} von ${money(seg.budget)}` + (over ? ' · überschritten' : ''));
   }
+  const openLine = open
+    ? el('div', { class: open.overdue ? 'small neg' : 'small muted' },
+      `noch offen: ${money(open.cents)}` + (open.overdue ? ' · überfällig' : ''))
+    : null;
   return el('div', { class: 'cat tap', onclick: onTap },
     iconDot(seg.color, seg.icon, seg.name),
     el('div', { class: 'grow' },
@@ -939,7 +975,8 @@ function catRow(seg, total, onTap) {
       el('div', { class: 'progress' }, el('div', {
         style: { width: Math.min(progressPct, 100) + '%', background: over ? 'var(--danger)' : seg.color },
       })),
-      budgetLine));
+      budgetLine,
+      openLine));
 }
 
 // ---------- Verlauf ----------
@@ -952,6 +989,16 @@ function viewHistory() {
   const list = el('div', {});
   const modeBox = segControl([['all', 'Alles'], ['fixed', 'Fixkosten'], ['expense', 'Ausgaben'], ['income', 'Einnahmen']],
     historyMode, v => { historyMode = v; draw(); });
+
+  const monthAll = monthEntries(currentYm);
+  const monthSum = el('div', { class: 'month-sum' },
+    `Ausgaben: −${money(sum(segsOf(monthAll, 'expense')))} · Einnahmen: +${money(sum(segsOf(monthAll, 'income')))}`);
+  const dupN = findDuplicatePairs().length;
+  const banner = dupN
+    ? el('button', { type: 'button', class: 'dup-banner', onclick: openDuplicateReview },
+      `✨ ${dupN} doppelte ${dupN === 1 ? 'Buchung' : 'Buchungen'} gefunden`,
+      el('span', { class: 'grow' }), 'Ansehen →')
+    : null;
 
   function draw() {
     const term = q.value.trim().toLowerCase();
@@ -972,8 +1019,9 @@ function viewHistory() {
 
     const children = [];
     if (fixedList.length) {
-      children.push(dayHead('Fixkosten', sumSigned(fixedList)));
-      children.push(...fixedList.map(e => entryRow(e, true)));
+      children.push(el('section', { class: 'day-card' },
+        dayHead('Fixkosten', sumSigned(fixedList)),
+        ...fixedList.map(e => entryRow(e, true))));
     }
     const byDay = new Map();
     for (const e of regular) {
@@ -981,8 +1029,9 @@ function viewHistory() {
       byDay.get(e.date).push(e);
     }
     for (const [date, group] of byDay) {
-      children.push(dayHead(dayLabel(date), sumSigned(group)));
-      children.push(...group.map(e => entryRow(e, true)));
+      children.push(el('section', { class: 'day-card' },
+        dayHead(dayLabel(date), sumSigned(group)),
+        ...group.map(e => entryRow(e, true))));
     }
     if (!entries.length) children.push(el('p', { class: 'muted' }, 'Keine Einträge gefunden.'));
     list.replaceChildren(...children);
@@ -993,9 +1042,10 @@ function viewHistory() {
 
   return el('div', {},
     monthNav(),
-    modeBox,
+    monthSum,
+    el('div', { class: 'pills' }, modeBox),
     el('div', { class: 'filters' }, q, catSel),
-    el('div', { class: 'row-buttons' }, el('button', { onclick: openDuplicateReview }, 'Doppelte finden')),
+    banner,
     list);
 }
 
@@ -1008,37 +1058,30 @@ function entryRow(e, dense) {
   const title = isTransfer ? 'Umbuchung' : (e.note || catName);
   const parts = [];
   if (!isTransfer && e.note && cat) parts.push(catName);
-  if (e.fixed) parts.push('Fixkosten');
+  if (e.fixed) parts.push(e.pending ? (e.overdue ? 'überfällig' : 'erwartet') : 'Fixkosten');
   if (!dense) { const [, m, d] = e.date.split('-'); parts.push(`${d}.${m}.`); }
   const sign = isTransfer ? '⇄ ' : (inc ? '+' : '−');
   const cls = isTransfer ? 'muted' : (inc ? 'pos' : 'neg');
-  const confirmText = e.fixed ? 'Diese Fixkosten dauerhaft entfernen?' : 'Eintrag löschen?';
 
-  const node = el('div', { class: 'row compact tap entry' },
+  const node = el('div', { class: 'row entry' + (e.pending ? ' pending' : '') },
     isTransfer ? dot(null, '#9E9E9E', '⇄') : dot(cat),
     el('div', { class: 'grow' },
       el('div', { class: 'row-title' }, title),
-      el('div', { class: 'muted small' }, parts.join(' · '))),
-    el('div', { class: 'amt ' + cls }, sign + money(e.amount)),
-    el('button', {
-      class: 'icon trash', 'aria-label': 'Löschen',
-      onclick: ev => {
-        ev.stopPropagation();
-        if (confirm(confirmText)) remove(table, e.id);
-      },
-    }, '🗑'));
+      el('div', { class: 'muted small' + (e.overdue ? ' overdue' : '') }, parts.join(' · '))),
+    el('div', { class: 'amt ' + cls }, sign + money(e.amount)));
   node.addEventListener('click', () => {
     if (suppressClick) return;
     const rec = findRec(table, e.id);
     if (rec) openEntryDialog({ table, rec });
   });
-  swipeToDelete(node, () => {
-    if (confirm(confirmText)) remove(table, e.id);
-  });
+  // Fixkosten werden über ihre Details gelöscht, nicht per Wischen
+  if (!e.fixed) {
+    swipeToDelete(node, () => {
+      if (confirm('Eintrag löschen?')) remove(table, e.id);
+    });
+  }
   return node;
 }
-
-// ---------- Fixkosten ----------
 
 function viewFixed() {
   return el('div', {},
@@ -1635,7 +1678,198 @@ function swatches(initial, onChange) {
 }
 
 /** Buchung anlegen oder bearbeiten. existing = { table: 'entries'|'recurring', rec } oder null. */
+/** Auswertung eines Rechenausdrucks wie 12,50 + 30 × 2. Ergebnis in Cent. */
+function evalExpr(s) {
+  const t = (s || '').replace(/−/g, '-').replace(/×/g, '*').replace(/÷/g, '/').replace(/,/g, '.').replace(/[+\-*/]+$/, '');
+  const tok = t.match(/\d+(?:\.\d+)?|[+\-*/]/g);
+  if (!tok || !/\d/.test(tok[0])) return 0;
+  const vals = [Number(tok[0])];
+  const ops = [];
+  for (let i = 1; i + 1 < tok.length; i += 2) {
+    const op = tok[i];
+    const n = Number(tok[i + 1]);
+    if (op === '*' || op === '/') {
+      const last = vals.length - 1;
+      vals[last] = op === '*' ? vals[last] * n : (n ? vals[last] / n : vals[last]);
+    } else {
+      ops.push(op);
+      vals.push(n);
+    }
+  }
+  let total = vals[0];
+  ops.forEach((op, i) => { total += op === '+' ? vals[i + 1] : -vals[i + 1]; });
+  return Math.round(total * 100);
+}
+
+/** Neuer Eintrag oder Bearbeiten in zwei Schritten: 1) Betrag mit Rechner-Tasten, 2) Details. */
+function openEntryWizard(existing) {
+  const isEdit = !!existing;
+  const rec = existing ? existing.rec : null;
+  let kind = rec ? rec.kind : 'expense';
+  let expr = rec ? centsToInput(rec.amount) : '';
+  let categoryId = rec ? rec.categoryId : null;
+  let method = rec && rec.method ? rec.method : (kind === 'income' ? 'transfer' : 'card');
+  let step = 1;
+
+  const noteInput = field({ type: 'text', placeholder: 'Notiz (optional)', value: rec ? (rec.note || '') : '' });
+  const dateInput = field({ type: 'date', value: rec ? rec.date : dateIn(currentYm, todayDay()) });
+  const accountSel = el('select', { class: 'input', ...LOCK },
+    ...live('accounts').map(x => el('option', { value: x.id }, x.name)));
+  const accountRow = el('div', {}, el('div', { class: 'label' }, 'Konto'), accountSel);
+  const display = el('div', { class: 'amt-display' });
+  const hint = el('div', { class: 'small muted' });
+  const weiter = el('button', { type: 'button', class: 'primary wide', onclick: () => {
+    expr = centsToInput(evalExpr(expr));
+    paintAmount();
+    goStep(2);
+  } }, 'Weiter →');
+  const pill = el('button', { type: 'button', class: 'wiz-pill', onclick: () => goStep(1) });
+  const grid = el('div', { class: 'wiz-cats' });
+  const methodBox = el('div', {});
+  const saveBtn = el('button', { type: 'button', class: 'primary wide' }, 'Eintrag speichern');
+  const delBtn = isEdit
+    ? el('button', { type: 'button', class: 'wide', style: { color: 'var(--danger)' }, onclick: () => {
+      if (confirm('Eintrag löschen?')) { dlg.close(); remove('entries', rec.id); }
+    } }, 'Eintrag löschen')
+    : null;
+
+  const OPS = /[+−×÷]/;
+  const KEYS = ['1', '2', '3', '+', '4', '5', '6', '−', '7', '8', '9', '×', ',', '0', '⌫', '÷'];
+  function press(k) {
+    if (k === '⌫') {
+      expr = expr.slice(0, -1);
+    } else if (OPS.test(k)) {
+      if (expr === '') return;
+      expr = OPS.test(expr.slice(-1)) ? expr.slice(0, -1) + k : expr + k;
+    } else if (k === ',') {
+      const lastNum = expr.split(/[+−×÷]/).pop();
+      if (OPS.test(expr.slice(-1)) || expr === '') expr += '0,';
+      else if (!lastNum.includes(',')) expr += ',';
+    } else {
+      if (expr === '0') expr = k;
+      else if (expr.length < 24) expr += k;
+    }
+    paintAmount();
+  }
+  const keypad = el('div', { class: 'keypad' },
+    ...KEYS.map(k => el('button', { type: 'button', class: k === '⌫' ? 'del' : (OPS.test(k) ? 'op' : ''), onclick: () => press(k) }, k)));
+
+  function paintAmount() {
+    const cents = evalExpr(expr);
+    display.textContent = (expr || '0,00').replace(/\*/g, '×') + ' €';
+    hint.textContent = OPS.test(expr) && cents > 0 ? `= ${money(cents)}` : '';
+    weiter.disabled = cents <= 0;
+    validate();
+  }
+
+  function paintPill() {
+    pill.textContent = `${kind === 'income' ? 'Einnahme' : 'Ausgabe'} • ${money(evalExpr(expr))}`;
+  }
+
+  function paintGrid() {
+    grid.replaceChildren(...live('categories')
+      .filter(c => c.kind === kind)
+      .map(c => el('button', {
+        type: 'button',
+        class: 'wiz-cat' + (categoryId === c.id ? ' on' : ''),
+        onclick: () => { categoryId = c.id; paintGrid(); validate(); },
+      }, iconDot(c.color, c.icon, c.name), el('span', {}, c.name))));
+  }
+
+  function paintMethod() {
+    const options = kind === 'income'
+      ? [['transfer', 'Überweisung'], ['cash', 'Bar']]
+      : [['card', 'Karte'], ['cash', 'Bar']];
+    if (!options.some(o => o[0] === method)) method = options[0][0];
+    methodBox.replaceChildren(
+      el('div', { class: 'label' }, kind === 'income' ? 'Eingang über' : 'Bezahlt mit'),
+      segControl(options, method, v => { method = v; if (!rec) accountSel.value = defaultAccountId(method); }));
+  }
+
+  function validate() {
+    saveBtn.disabled = !(evalExpr(expr) > 0 && categoryId !== null);
+  }
+
+  const toggle = kindToggle(kind, v => {
+    kind = v;
+    categoryId = null;
+    method = kind === 'income' ? 'transfer' : 'card';
+    paintMethod();
+    paintGrid();
+    paintPill();
+    validate();
+  });
+
+  function goStep(n) {
+    step = n;
+    step1.hidden = n !== 1;
+    step2.hidden = n !== 2;
+    if (n === 2) { paintPill(); paintGrid(); }
+  }
+
+  saveBtn.addEventListener('click', () => {
+    const data = {
+      kind,
+      amount: evalExpr(expr),
+      categoryId,
+      method,
+      date: dateInput.value || dateIn(currentYm, todayDay()),
+      accountId: accountSel.value || null,
+      note: noteInput.value.trim(),
+    };
+    dlg.close();
+    if (isEdit) update('entries', rec.id, data);
+    else add('entries', data);
+  });
+
+  const step1 = el('div', { class: 'wiz-step' },
+    el('div', { class: 'wiz-head' },
+      el('span', { class: 'wiz-spacer' }),
+      el('div', { class: 'wiz-title' }, el('h2', {}, 'Betrag eingeben'), el('span', { class: 'wiz-badge' }, '1/2')),
+      el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Schließen', onclick: () => dlg.close() }, '✕')),
+    toggle.node,
+    display,
+    hint,
+    keypad,
+    weiter);
+
+  const step2 = el('div', { class: 'wiz-step' },
+    el('div', { class: 'wiz-head' },
+      el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: () => goStep(1) }, '←'),
+      el('div', { class: 'wiz-title' }, el('h2', {}, 'Details wählen'), el('span', { class: 'wiz-badge' }, '2/2')),
+      el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Schließen', onclick: () => dlg.close() }, '✕')),
+    pill,
+    el('div', { class: 'label' }, 'Kategorie oder Einnahmequelle'),
+    grid,
+    methodBox,
+    accountRow,
+    el('div', { class: 'label' }, 'Datum'),
+    dateInput,
+    el('div', { class: 'label' }, 'Notiz'),
+    noteInput,
+    saveBtn,
+    delBtn);
+
+  const dlg = el('dialog', { class: 'sheet wizard' }, step1, step2);
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  paintAmount();
+  paintMethod();
+  paintGrid();
+  paintPill();
+  accountSel.value = (rec && rec.accountId) || defaultAccountId(method);
+  goStep(1);
+  dlg.showModal();
+}
+
+/** Einstieg: Fixkosten im bisherigen Dialog, alle anderen Buchungen im neuen Zwei-Schritt-Dialog. */
 function openEntryDialog(existing, presetFixed) {
+  const fixedFlow = (existing && existing.table === 'recurring') || presetFixed;
+  if (fixedFlow) return openFixedDialog(existing, presetFixed);
+  return openEntryWizard(existing);
+}
+
+function openFixedDialog(existing, presetFixed) {
   const isEdit = !!existing;
   const table = existing ? existing.table : 'entries';
   const rec = existing ? existing.rec : null;
@@ -1795,6 +2029,9 @@ function openEntryDialog(existing, presetFixed) {
     dateRow,
     fixedRows,
     fixedCheck,
+    isEdit ? el('button', { type: 'button', class: 'wide', style: { color: 'var(--danger)' }, onclick: () => {
+      if (confirm('Diese Fixkosten dauerhaft entfernen?')) { dlg.close(); remove('recurring', rec.id); }
+    } }, 'Fixkosten löschen') : null,
     el('div', { class: 'actions' },
       el('button', { type: 'button', onclick: () => dlg.close() }, 'Abbrechen'),
       saveBtn));
