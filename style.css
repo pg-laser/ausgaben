@@ -723,8 +723,8 @@ nav#nav button.navadd { color: var(--muted); }
 .month-sum { text-align: center; font-size: 13px; color: var(--muted); margin: 4px 0 10px; font-variant-numeric: tabular-nums; }
 .pills .seg { background: transparent; box-shadow: none; border: none; padding: 0; gap: 8px; display: flex; flex-wrap: wrap; }
 .pills .seg-btn { border-radius: 999px; border: 1px solid rgba(148, 163, 184, .25); background: transparent; padding: 8px 14px; color: var(--muted); }
-.pills .seg-btn.on { background: rgba(16, 185, 129, .15); border-color: #10B981; color: #10B981; }
-.dup-banner { width: 100%; display: flex; align-items: center; gap: 8px; margin: 10px 0; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(16, 185, 129, .4); background: rgba(16, 185, 129, .08); color: #10B981; font-weight: 600; text-align: left; }
+.pills .seg-btn.on { background: color-mix(in srgb, var(--accent) 15%, transparent); border-color: var(--accent); color: var(--accent); }
+.dup-banner { width: 100%; display: flex; align-items: center; gap: 8px; margin: 10px 0; padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); font-weight: 600; text-align: left; }
 .day-card { background: var(--card); border: 1px solid rgba(148, 163, 184, .18); border-radius: 16px; padding: 10px 14px; margin: 10px 0; }
 .day-card .day-head { font-size: 13px; color: var(--muted); margin-bottom: 2px; }
 .day-card .entry { padding: 10px 0; }
@@ -738,18 +738,18 @@ nav#nav button.navadd { color: var(--muted); }
 .wiz-spacer { width: 36px; }
 .wiz-title { display: flex; align-items: center; gap: 8px; }
 .wiz-title h2 { margin: 0; font-size: 20px; }
-.wiz-badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: rgba(16, 185, 129, .15); color: #10B981; }
+.wiz-badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
 .icon-btn { width: 36px; height: 36px; border-radius: 12px; border: 1px solid rgba(148, 163, 184, .25); background: transparent; color: inherit; font-size: 16px; padding: 0; }
-.amt-display { border: 1.5px solid rgba(16, 185, 129, .7); box-shadow: 0 0 18px rgba(16, 185, 129, .25); border-radius: 16px; padding: 14px; font-size: 32px; font-weight: 700; min-height: 88px; font-variant-numeric: tabular-nums; word-break: break-all; }
+.amt-display { border: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent); box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 25%, transparent); border-radius: 16px; padding: 14px; font-size: 32px; font-weight: 700; min-height: 88px; font-variant-numeric: tabular-nums; word-break: break-all; }
 .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .keypad button { height: 52px; border-radius: 14px; border: 1px solid rgba(148, 163, 184, .18); background: var(--input, #1A2030); color: inherit; font-size: 20px; font-weight: 600; }
-.keypad button.op { color: #10B981; }
+.keypad button.op { color: var(--accent); }
 .keypad button.del { color: #F87171; }
 .wiz-pill { width: 100%; text-align: left; padding: 12px 14px; border-radius: 16px; border: 1px solid rgba(148, 163, 184, .18); background: var(--card); color: inherit; font-weight: 600; }
 .wiz-cats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .wiz-cat { display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 14px; border: 1px solid rgba(148, 163, 184, .18); background: var(--input, #1A2030); color: inherit; text-align: left; font-size: 13px; min-width: 0; }
 .wiz-cat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wiz-cat.on { border-color: #10B981; background: rgba(16, 185, 129, .12); }
+.wiz-cat.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .wiz-cat .dot.ico { width: 30px !important; height: 30px !important; min-width: 30px; }
 .wiz-cat .dot.ico .ico-svg { width: 16px; height: 16px; }
 
@@ -759,10 +759,10 @@ nav#nav button.navadd { color: var(--muted); }
 .dup-banner { font-size: 14px; white-space: nowrap; }
 .dup-banner .grow { white-space: normal; }
 .keypad button { background: rgba(148, 163, 184, .14); color: var(--text); }
-.keypad button.op { color: #10B981; }
+.keypad button.op { color: var(--accent); }
 .keypad button.del { color: #F87171; }
 .wiz-cat { background: rgba(148, 163, 184, .10); color: var(--text); }
-.wiz-cat.on { background: rgba(16, 185, 129, .14); }
+.wiz-cat.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 
 /* ---- v17: Kategorie-Kacheln im Assistenten: Text nicht abschneiden ---- */
 .wiz-cat { padding: 10px 8px; gap: 6px; min-width: 0; }
@@ -778,9 +778,9 @@ nav#nav button.navadd { color: var(--muted); }
 .wiz-step .field, .wiz-step input, .wiz-step select { margin-top: 0; }
 .wiz-step > div { margin: 0; }
 .book-btn { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 999px; border: 1.5px solid rgba(148, 163, 184, .45); background: transparent; color: #94A3B8; font-weight: 700; font-size: 14px; line-height: 1; padding: 0; }
-.book-btn.on { background: #10B981; border-color: #10B981; color: #fff; }
+.book-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .book-btn:not(.on) { color: #94A3B8; }
-.book-btn:not(.on):hover, .book-btn:not(.on):focus-visible { color: #10B981; border-color: #10B981; }
+.book-btn:not(.on):hover, .book-btn:not(.on):focus-visible { color: var(--accent); border-color: var(--accent); }
 
 /* ---- v19: Übrig und Verbrauch in einer Zeile, Wischen, Eingabe in 3 Spalten ---- */
 .rest-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; flex-wrap: wrap; }
@@ -811,10 +811,18 @@ nav#nav button.navadd { color: var(--muted); }
 .set-txt { flex: 1; min-width: 0; }
 .set-title { font-size: 16px; font-weight: 700; }
 .set-sub { font-size: 13px; color: var(--muted, #94A3B8); margin-top: 2px; }
-.set-chev { font-size: 26px; color: #EB7A2B; margin-left: 8px; line-height: 1; }
-.set-back { background: none; border: 0; color: #EB7A2B; font-weight: 700; font-size: 16px; padding: 6px 0; }
+.set-chev { font-size: 26px; color: var(--accent); margin-left: 8px; line-height: 1; }
+.set-back { background: none; border: 0; color: var(--accent); font-weight: 700; font-size: 16px; padding: 6px 0; }
 .set-ver { text-align: center; margin-top: 14px; }
 nav#nav button[data-tab="settings"] svg { fill: none; stroke: currentColor; stroke-width: 1.7; width: 26px; height: 26px; }
 nav#nav button[data-tab="settings"].active { color: var(--accent); }
 .rest-pill { white-space: nowrap; }
 .rest-ring > div:last-child { white-space: normal; max-width: 120px; }
+
+/* ---- Akzentfarbe wählbar, Zurück-Taste ---- */
+.acc-choice { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+button.acc-opt { width: 40px; height: 40px; min-height: 40px; padding: 0; border-radius: 50%; border: 2px solid var(--card); box-shadow: 0 0 0 1px rgba(148, 163, 184, .4); }
+button.acc-opt.on { box-shadow: 0 0 0 3px var(--text); }
+.acc-own { display: flex; align-items: center; gap: 10px; margin-top: 12px; color: var(--muted); font-size: 0.9rem; }
+input.acc-custom { width: 48px; height: 36px; padding: 2px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, .4); background: var(--card); }
+.set-chev { color: var(--accent); }

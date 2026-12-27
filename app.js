@@ -811,7 +811,7 @@ function showBreakdown(title, items) {
       el('button', { type: 'button', onclick: () => dlg.close() }, 'Schließen')));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
-  dlg.showModal();
+  showDialog(dlg);
 }
 
 /** Einnahmen oder Ausgaben aufgeschlüsselt nach Kategorie. */
@@ -911,7 +911,7 @@ function ringNode(pct) {
   const p = Math.max(0, Math.min(pct, 100)) / 100;
   return svgEl('svg', { viewBox: '0 0 64 64', class: 'ring' },
     svgEl('circle', { cx: 32, cy: 32, r, fill: 'none', stroke: 'rgba(148,163,184,.25)', 'stroke-width': 6 }),
-    svgEl('circle', { cx: 32, cy: 32, r, fill: 'none', stroke: pct > 100 ? '#F87171' : '#10B981', 'stroke-width': 6, 'stroke-linecap': 'round', 'stroke-dasharray': `${c * p} ${c}`, transform: 'rotate(-90 32 32)' }));
+    svgEl('circle', { cx: 32, cy: 32, r, fill: 'none', style: pct > 100 ? 'stroke: #F87171' : 'stroke: var(--accent)',  'stroke-width': 6, 'stroke-linecap': 'round', 'stroke-dasharray': `${c * p} ${c}`, transform: 'rotate(-90 32 32)' }));
 }
 
 function viewOverview() {
@@ -1214,7 +1214,7 @@ function openSetBalanceDialog(acc) {
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   validate();
-  dlg.showModal();
+  showDialog(dlg);
   amountInput.focus();
 }
 
@@ -1256,7 +1256,7 @@ function openTransferDialog() {
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   validate();
-  dlg.showModal();
+  showDialog(dlg);
   amountInput.focus();
 }
 
@@ -1353,7 +1353,7 @@ function showStatement(st) {
     el('div', { class: 'actions' }, el('button', { type: 'button', onclick: () => dlg.close() }, 'Schließen')));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
-  dlg.showModal();
+  showDialog(dlg);
 }
 
 function openAccountDialog() {
@@ -1381,7 +1381,7 @@ function openAccountDialog() {
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   validate();
-  dlg.showModal();
+  showDialog(dlg);
   nameInput.focus();
 }
 
@@ -1518,9 +1518,7 @@ function duplicatesSection() {
 }
 
 function goTab(t) {
-  tab = t;
-  render();
-  window.scrollTo(0, 0);
+  setTab(t);
 }
 
 function tile(title, sub, build, live = false) {
@@ -1545,7 +1543,7 @@ function openSheet(title, build, live = false) {
   });
   liveSheet = live ? { dlg, body, build } : null;
   document.body.append(dlg);
-  dlg.showModal();
+  showDialog(dlg);
 }
 
 /** Hauptrubriken der Einstellungen: jede Zeile öffnet eine Unterseite. */
@@ -1576,7 +1574,7 @@ const SETTINGS_GROUPS = {
   app: {
     title: 'Darstellung und App', sub: 'Design, Version, App neu laden',
     tiles: () => [
-      tile('Darstellung', 'Automatisch, hell oder dunkel', themeSection),
+      tile('Darstellung', 'Hell oder dunkel, Hauptfarbe', () => el('div', {}, themeSection(), accentSection()), true),
       tile('App neu laden', `Version ${APP_VERSION}`, () => el('div', {},
         el('p', { class: 'muted small' }, 'Wie Strg+F5: holt die neueste Version aufs Handy. Deine Daten bleiben erhalten.'),
         el('div', { class: 'row-buttons' }, el('button', { onclick: hardReload }, 'App neu laden')))),
@@ -1588,13 +1586,13 @@ function viewSettings() {
   const group = settingsGroup && SETTINGS_GROUPS[settingsGroup];
   if (group) {
     return el('div', {},
-      el('button', { type: 'button', class: 'set-back', onclick: () => { settingsGroup = null; render(); } }, '← Einstellungen'),
+      el('button', { type: 'button', class: 'set-back', onclick: () => closeGroup() }, '← Einstellungen'),
       el('h2', {}, group.title),
       el('div', { class: 'tiles' }, ...group.tiles()));
   }
   const row = (key) => {
     const g = SETTINGS_GROUPS[key];
-    return el('button', { type: 'button', class: 'set-row', onclick: () => { settingsGroup = key; render(); window.scrollTo(0, 0); } },
+    return el('button', { type: 'button', class: 'set-row', onclick: () => openGroup(key) },
       el('div', { class: 'set-txt' },
         el('div', { class: 'set-title' }, g.title),
         el('div', { class: 'set-sub' }, g.sub)),
@@ -2061,7 +2059,7 @@ function openEntryWizard(presetFixed, existing) {
   paintMode();
   accountSel.value = isEdit && rec.accountId ? rec.accountId : defaultAccountId(method);
   if (!isEdit) goStep(1);
-  dlg.showModal();
+  showDialog(dlg);
 }
 
 /** Einstieg: Eintrag antippen öffnet dieselbe Tafel zum Bearbeiten, „+“ den neuen Assistenten. */
@@ -2125,7 +2123,7 @@ function openPickerDialog(title, options, selected, used, onPick) {
       el('button', { type: 'button', onclick: () => dlg.close() }, 'Abbrechen')));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
-  dlg.showModal();
+  showDialog(dlg);
 }
 
 function openCategoryDialog(cat) {
@@ -2220,7 +2218,7 @@ function openCategoryDialog(cat) {
   budgetRow.hidden = kind === 'income';
   paintButtons();
   validate();
-  dlg.showModal();
+  showDialog(dlg);
   nameInput.focus();
 }
 
@@ -2571,7 +2569,7 @@ function openImportReview(parsed, fileName, raw) {
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   paint();
-  dlg.showModal();
+  showDialog(dlg);
 }
 
 // ---------- Doppelte Buchungen im Verlauf ----------
@@ -2654,7 +2652,7 @@ function openDuplicateReview() {
 
   document.body.append(dlg);
   paint();
-  dlg.showModal();
+  showDialog(dlg);
 }
 
 /** Wie Strg+F5: alte Zwischenspeicher der App wegwerfen und neu laden. Die Daten bleiben erhalten. */
@@ -2890,15 +2888,138 @@ const csvInput = el('input', { type: 'file', accept: '.csv,text/csv', hidden: tr
 
 // ---------- Start ----------
 
+// ---------- Zurück-Taste (Android) ----------
+// Jede Ebene (Dialog, Unterseite, Tab außer Übersicht) ist ein Eintrag im Verlauf.
+// Zurück schließt die oberste Ebene, statt die App zu beenden.
+const navStack = [];
+let ignorePop = 0;
+
+function pushNav(entry) {
+  navStack.push(entry);
+  history.pushState({ ausgaben: navStack.length }, '');
+}
+
+function popNav(entry) {
+  const i = navStack.lastIndexOf(entry);
+  if (i === -1) return;
+  if (i === navStack.length - 1) {
+    navStack.pop();
+    ignorePop++;
+    history.back();
+  } else {
+    navStack.splice(i, 1);
+  }
+}
+
+window.addEventListener('popstate', () => {
+  if (ignorePop > 0) { ignorePop--; return; }
+  const top = navStack.pop();
+  if (top) top.close();
+});
+
+/** Öffnet einen Dialog und merkt ihn im Zurück-Verlauf. */
+function showDialog(dlg) {
+  dlg.showModal();
+  const entry = { close: () => { if (dlg.open) dlg.close(); } };
+  pushNav(entry);
+  dlg.addEventListener('close', () => popNav(entry), { once: true });
+}
+
+let tabEntry = null;
+let groupEntry = null;
+
+/** Wechsel der Hauptreiter. Ein Tab außer der Übersicht ist eine Zurück-Ebene. */
+function setTab(t) {
+  if (groupEntry) { const g = groupEntry; groupEntry = null; popNav(g); }
+  settingsGroup = null;
+  tab = t;
+  tipText = '';
+  if (t !== 'overview' && !tabEntry) {
+    tabEntry = { close: () => { tabEntry = null; tab = 'overview'; render(); } };
+    pushNav(tabEntry);
+  }
+  if (t === 'overview' && tabEntry) { const e = tabEntry; tabEntry = null; popNav(e); }
+  render();
+  window.scrollTo(0, 0);
+}
+
+function openGroup(key) {
+  settingsGroup = key;
+  if (!groupEntry) {
+    groupEntry = { close: () => { groupEntry = null; settingsGroup = null; render(); } };
+    pushNav(groupEntry);
+  }
+  render();
+  window.scrollTo(0, 0);
+}
+
+function closeGroup() {
+  if (groupEntry) { const g = groupEntry; groupEntry = null; popNav(g); }
+  settingsGroup = null;
+  render();
+}
+
+// ---------- Akzentfarbe (pro Gerät, wie in der Familien-App) ----------
+const ACCENT_KEY = 'ausgaben-accent';
+const ACCENT_PRESETS = [
+  ['Standard', ''],
+  ['Grün', '#3f9d5b'],
+  ['Blau', '#2f7fc1'],
+  ['Violett', '#7b5cc4'],
+  ['Rot', '#c94a42'],
+  ['Bernstein', '#c28a1c'],
+  ['Petrol', '#1f8f94'],
+  ['Pink', '#c2487f'],
+  ['Braun', '#8a6446'],
+  ['Anthrazit', '#5a6b75'],
+];
+
+function currentAccent() {
+  try {
+    const a = localStorage.getItem(ACCENT_KEY);
+    return a && /^#[0-9a-f]{6}$/i.test(a) ? a : '';
+  } catch (e) { return ''; }
+}
+
+function applyAccent(hex) {
+  try {
+    if (hex) localStorage.setItem(ACCENT_KEY, hex);
+    else localStorage.removeItem(ACCENT_KEY);
+  } catch (e) { /* ohne Speicher nur bis zum Neuladen */ }
+  if (hex) document.documentElement.style.setProperty('--accent', hex);
+  else document.documentElement.style.removeProperty('--accent');
+}
+
+function accentSection() {
+  const current = currentAccent();
+  const custom = el('input', {
+    type: 'color',
+    class: 'acc-custom',
+    value: current || '#4caf50',
+    'aria-label': 'Eigene Farbe',
+    oninput: e => { applyAccent(e.target.value); render(); },
+  });
+  return el('div', {},
+    el('h3', {}, 'Hauptfarbe'),
+    el('p', { class: 'muted small' }, 'Farbe für Knöpfe, Auswahl und Akzente. Gilt für dieses Gerät.'),
+    el('div', { class: 'acc-choice', role: 'radiogroup', 'aria-label': 'Hauptfarbe' },
+      ACCENT_PRESETS.map(([label, hex]) => el('button', {
+        type: 'button',
+        class: 'acc-opt' + ((hex || '') === current ? ' on' : ''),
+        role: 'radio',
+        'aria-label': label,
+        title: label,
+        style: hex ? { background: hex } : { background: 'linear-gradient(135deg, #4caf50 50%, #66bb6a 50%)' },
+        onclick: () => { applyAccent(hex); render(); },
+      }))),
+    el('label', { class: 'acc-own' }, 'Eigene Farbe ', custom));
+}
+
 function init() {
   try { applyTheme(localStorage.getItem(THEME_KEY) || 'auto'); } catch (e) { /* Standard */ }
+  applyAccent(currentAccent());
 
-  document.querySelectorAll('nav button[data-tab]').forEach(b => b.addEventListener('click', () => {
-    tab = b.dataset.tab;
-    tipText = '';
-    render();
-    window.scrollTo(0, 0);
-  }));
+  document.querySelectorAll('nav button[data-tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
   document.getElementById('fab').addEventListener('click', () => {
     openEntryDialog(null, tab === 'fixed');
   });
