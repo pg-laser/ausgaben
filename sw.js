@@ -1,7 +1,7 @@
 // Holt die App-Dateien zuerst aus dem Netz und nimmt den Zwischenspeicher nur,
 // wenn kein Netz da ist. So sieht das Handy Änderungen sofort.
-const CACHE = 'ausgaben-web-v17';
-const FILES = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon.svg'];
+const CACHE = 'ausgaben-web-v18';
+const FILES = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest', './icon.svg', './icon-512.png', './icon-192.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(

@@ -196,7 +196,7 @@ const OLD_ICON_MAP = {
   '🧾': 'receipt',
 };
 const ICONS = Object.keys(ICON_SVG);
-const APP_VERSION = 'v17';
+const APP_VERSION = 'v18';
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const ACCOUNT_TYPES = { giro: 'Girokonto', tagesgeld: 'Tagesgeld', depot: 'Depot', bargeld: 'Bargeld' };
 const METHOD_LABELS = { card: 'Karte', cash: 'Bar', transfer: 'Überweisung' };
@@ -515,7 +515,7 @@ function monthEntries(ym) {
       const act = r.actual && r.actual[ym];
       const date = act ? act.date : dateIn(ym, r.day);
       return {
-        id: r.id, fixed: true, kind: r.kind,
+        id: r.id, fixed: true, kind: r.kind, ym,
         amount: act ? act.cents : r.amount, categoryId: r.categoryId, note: r.note, method: r.method,
         date,
         pending: !act,                  // noch nicht im Kontoauszug
@@ -1063,11 +1063,32 @@ function entryRow(e, dense) {
   const sign = isTransfer ? '⇄ ' : (inc ? '+' : '−');
   const cls = isTransfer ? 'muted' : (inc ? 'pos' : 'neg');
 
+  const bookBtn = e.fixed ? el('button', {
+    type: 'button',
+    class: 'book-btn' + (e.pending ? '' : ' on'),
+    'aria-label': e.pending ? 'Als gebucht markieren' : 'Buchung zurücknehmen',
+    title: e.pending ? 'Als gebucht markieren' : 'Buchung zurücknehmen',
+    onclick: ev => {
+      ev.stopPropagation();
+      const rec = findRec('recurring', e.id);
+      if (!rec) return;
+      if (e.pending) {
+        rec.actual = { ...(rec.actual || {}), [e.ym]: { cents: rec.amount, date: todayIso(), key: 'manuell-' + rec.id + '-' + e.ym } };
+        update('recurring', rec.id, { actual: rec.actual });
+      } else {
+        const act = { ...(rec.actual || {}) };
+        delete act[e.ym];
+        update('recurring', rec.id, { actual: act });
+      }
+    },
+  }, '✓') : null;
+
   const node = el('div', { class: 'row entry' + (e.pending ? ' pending' : '') },
     isTransfer ? dot(null, '#9E9E9E', '⇄') : dot(cat),
     el('div', { class: 'grow' },
       el('div', { class: 'row-title' }, title),
       el('div', { class: 'muted small' + (e.overdue ? ' overdue' : '') }, parts.join(' · '))),
+    bookBtn,
     el('div', { class: 'amt ' + cls }, sign + money(e.amount)));
   node.addEventListener('click', () => {
     if (suppressClick) return;

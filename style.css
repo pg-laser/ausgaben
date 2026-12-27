@@ -767,3 +767,17 @@ nav#nav button.navadd { color: var(--muted); }
 /* ---- v17: Kategorie-Kacheln im Assistenten: Text nicht abschneiden ---- */
 .wiz-cat { padding: 10px 8px; gap: 6px; min-width: 0; }
 .wiz-cat span, .wiz-cat .wiz-cat-label { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15; font-size: 14px; }
+
+/* ---- v18: Eingabe kompakter, Kategorien in 2 Reihen, gebucht-Knopf ---- */
+.wiz-step { gap: 6px; }
+.wiz-step .label { margin: 0 0 2px; }
+.wiz-cats { grid-template-columns: none; grid-template-rows: repeat(2, auto); grid-auto-flow: column; grid-auto-columns: 42%; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.wiz-cats::-webkit-scrollbar { display: none; }
+.wiz-cat { padding: 6px 8px; min-height: 0; }
+.wiz-cat span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+.wiz-step .field, .wiz-step input, .wiz-step select { margin-top: 0; }
+.wiz-step > div { margin: 0; }
+.book-btn { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 999px; border: 1.5px solid rgba(148, 163, 184, .45); background: transparent; color: #94A3B8; font-weight: 700; font-size: 14px; line-height: 1; padding: 0; }
+.book-btn.on { background: #10B981; border-color: #10B981; color: #fff; }
+.book-btn:not(.on) { color: #94A3B8; }
+.book-btn:not(.on):hover, .book-btn:not(.on):focus-visible { color: #10B981; border-color: #10B981; }
