@@ -196,7 +196,7 @@ const OLD_ICON_MAP = {
   '🧾': 'receipt',
 };
 const ICONS = Object.keys(ICON_SVG);
-const APP_VERSION = 'v20';
+const APP_VERSION = 'v21';
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const ACCOUNT_TYPES = { giro: 'Girokonto', tagesgeld: 'Tagesgeld', depot: 'Depot', bargeld: 'Bargeld' };
 const METHOD_LABELS = { card: 'Karte', cash: 'Bar', transfer: 'Überweisung' };
@@ -3050,10 +3050,9 @@ function currentAccent() {
 
 /** Systemleisten oben und unten: schwarz im Dunkelmodus, weiß im Hellmodus. Nicht einstellbar. */
 function syncBarColor() {
-  const meta = document.querySelector('meta[name="theme-color"]');
   const t = document.documentElement.dataset.theme;
   const dark = t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  if (meta) meta.setAttribute('content', dark ? '#000000' : '#ffffff');
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.setAttribute('content', dark ? '#000000' : '#ffffff'));
 }
 
 function applyAccent(hex) {
