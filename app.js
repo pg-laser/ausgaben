@@ -196,7 +196,7 @@ const OLD_ICON_MAP = {
   '🧾': 'receipt',
 };
 const ICONS = Object.keys(ICON_SVG);
-const APP_VERSION = 'v19';
+const APP_VERSION = 'v20';
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const ACCOUNT_TYPES = { giro: 'Girokonto', tagesgeld: 'Tagesgeld', depot: 'Depot', bargeld: 'Bargeld' };
 const METHOD_LABELS = { card: 'Karte', cash: 'Bar', transfer: 'Überweisung' };
@@ -559,6 +559,14 @@ function defaultAccountId(method) {
   const acc = method === 'cash' ? cashAccount() : giroAccount();
   return acc ? acc.id : '';
 }
+/** Vorauswahl im Erfassungsdialog: Kartenzahlung zeigt zuerst das Konto „Gemeinschaft“. */
+function methodAccountId(method) {
+  if (method === 'card') {
+    const g = live('accounts').find(a => /gemeinschaft/i.test(a.name));
+    if (g) return g.id;
+  }
+  return defaultAccountId(method);
+}
 const accountOf = e => e.accountId || defaultAccountId(e.method);
 const accountOfRec = r => r.accountId || defaultAccountId(r.method);
 const daysSince = iso => Math.round((Date.parse(todayIso() + 'T00:00:00Z') - Date.parse(iso + 'T00:00:00Z')) / 86400000);
@@ -689,12 +697,33 @@ function dot(cat, color, label) {
   return iconDot(bg, label || (cat && cat.icon), cat ? cat.name : '');
 }
 
+/** Monatskopf: Kalendersymbol öffnet die Monatsauswahl, Wischen links/rechts wechselt den Monat. */
 function monthNav() {
   const [y, m] = currentYm.split('-').map(Number);
-  return el('div', { class: 'monthnav' },
-    el('button', { class: 'icon', 'aria-label': 'Vorheriger Monat', onclick: () => shiftMonth(-1) }, '‹'),
+  const picker = el('input', {
+    type: 'month', class: 'month-picker', value: currentYm, tabindex: '-1', 'aria-hidden': 'true',
+    onchange: e => { if (e.target.value) { currentYm = e.target.value; tipText = ''; render(); } },
+  });
+  const openPicker = () => { try { picker.showPicker(); } catch (e) { picker.click(); } };
+  const cal = svgEl('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+    svgEl('rect', { x: 3, y: 4, width: 18, height: 18, rx: 2 }),
+    svgEl('line', { x1: 16, y1: 2, x2: 16, y2: 6 }),
+    svgEl('line', { x1: 8, y1: 2, x2: 8, y2: 6 }),
+    svgEl('line', { x1: 3, y1: 10, x2: 21, y2: 10 }));
+  const nav = el('div', { class: 'monthnav' },
     el('strong', {}, `${MONTHS[m - 1]} ${y}`),
-    el('button', { class: 'icon', 'aria-label': 'Nächster Monat', onclick: () => shiftMonth(1) }, '›'));
+    el('button', { type: 'button', class: 'cal-btn', 'aria-label': 'Monat auswählen', onclick: openPicker }, cal),
+    picker);
+  let x0 = null;
+  nav.addEventListener('pointerdown', e => { x0 = e.clientX; });
+  nav.addEventListener('pointercancel', () => { x0 = null; });
+  nav.addEventListener('pointerup', e => {
+    if (x0 === null) return;
+    const dx = e.clientX - x0;
+    x0 = null;
+    if (Math.abs(dx) > 50) shiftMonth(dx < 0 ? 1 : -1);
+  });
+  return nav;
 }
 
 function shiftMonth(delta) {
@@ -905,13 +934,13 @@ function dayHead(label, signed) {
 // ---------- Übersicht ----------
 
 /** Fortschrittsring für den Anteil der Ausgaben an den Einnahmen. */
-function ringNode(pct) {
+function ringNode(pct, ok) {
   const r = 26;
   const c = 2 * Math.PI * r;
   const p = Math.max(0, Math.min(pct, 100)) / 100;
   return svgEl('svg', { viewBox: '0 0 64 64', class: 'ring' },
     svgEl('circle', { cx: 32, cy: 32, r, fill: 'none', stroke: 'rgba(148,163,184,.25)', 'stroke-width': 6 }),
-    svgEl('circle', { cx: 32, cy: 32, r, fill: 'none', style: pct > 100 ? 'stroke: #F87171' : 'stroke: var(--accent)',  'stroke-width': 6, 'stroke-linecap': 'round', 'stroke-dasharray': `${c * p} ${c}`, transform: 'rotate(-90 32 32)' }));
+    svgEl('circle', { cx: 32, cy: 32, r, fill: 'none', style: `stroke: ${ok ? '#10B981' : '#F87171'}`, 'stroke-width': 6, 'stroke-linecap': 'round', 'stroke-dasharray': `${c * p} ${c}`, transform: 'rotate(-90 32 32)' }));
 }
 
 function viewOverview() {
@@ -923,9 +952,8 @@ function viewOverview() {
   const rest = incT - expT;
   const max = Math.max(incT, expT, 1);
   const topCat = exp.length ? Math.max(1, ...exp.map(s => s.cents)) : 1;
-  // Offene Fixkosten zählen in den Summen mit, werden aber gesondert ausgewiesen
+  // Offene Fixkosten zählen in den Summen mit und erscheinen pro Kategorie
   const pendingExp = entries.filter(e => e.kind === 'expense' && e.pending);
-  const openT = pendingExp.reduce((s, e) => s + e.amount, 0);
   const openByCat = new Map();
   for (const e of pendingExp) {
     const o = openByCat.get(e.categoryId) || { cents: 0, overdue: false };
@@ -934,22 +962,23 @@ function viewOverview() {
     openByCat.set(e.categoryId, o);
   }
   const pct = incT > 0 ? Math.round(expT / incT * 100) : 0;
+  const cls = rest >= 0 ? 'pos' : 'neg';
 
   return el('div', {},
     monthNav(),
     el('div', { class: 'card summary' },
-      el('div', { class: 'sum-row tap', onclick: () => openBreakdown('expense', inc, 'Einnahmen') },
-        el('span', { class: 'lbl' }, 'Einnahmen'), el('strong', { class: 'pos' }, money(incT))),
-      el('div', { class: 'gbar' }, el('div', { class: 'gbar-in', style: { width: (incT / max * 100) + '%' } })),
-      el('div', { class: 'sum-row tap', onclick: () => openBreakdown('expense', exp, 'Ausgaben') },
-        el('span', { class: 'lbl' }, 'Ausgaben'), el('strong', { class: 'neg' }, money(expT))),
-      el('div', { class: 'gbar' }, el('div', { class: 'gbar-out', style: { width: (expT / max * 100) + '%' } })),
-      el('div', { class: 'rest-row' },
-        el('div', { class: 'rest-pill ' + (rest >= 0 ? 'pos' : 'neg') }, `Übrig: ${money(rest)}`),
-        el('div', { class: 'rest-ring' },
-          el('div', { class: 'ring-stack' }, ringNode(pct), el('div', { class: 'ring-txt' }, incT ? `${pct} %` : '–')),
-          el('div', { class: 'small muted' }, 'der Einnahmen verbraucht')))),
-    openT ? el('div', { class: 'small muted open-note' }, `davon noch offen: ${money(openT)}`) : null,
+      el('div', { class: 'sum-grid' },
+        el('div', { class: 'sum-left' },
+          el('div', { class: 'sum-row tap', onclick: () => openBreakdown('expense', inc, 'Einnahmen') },
+            el('span', { class: 'lbl' }, 'Einnahmen'), el('strong', { class: 'pos' }, money(incT))),
+          el('div', { class: 'gbar' }, el('div', { class: 'gbar-in', style: { width: (incT / max * 100) + '%' } })),
+          el('div', { class: 'sum-row tap', onclick: () => openBreakdown('expense', exp, 'Ausgaben') },
+            el('span', { class: 'lbl' }, 'Ausgaben'), el('strong', { class: 'neg' }, money(expT))),
+          el('div', { class: 'gbar' }, el('div', { class: 'gbar-out', style: { width: (expT / max * 100) + '%' } })),
+          el('div', { class: 'rest-pill ' + cls }, `Übrig: ${money(rest)}`)),
+        el('div', { class: 'rest-ring ' + cls },
+          el('div', { class: 'ring-stack' }, ringNode(pct, rest >= 0), el('div', { class: 'ring-txt' }, incT ? `${pct} %` : '–')),
+          el('div', { class: 'ring-cap' }, 'der Einnahmen verbraucht')))),
     ...exp.map(s => catRow(s, topCat, () => openPostings('expense', s.id, s.name, s.color), openByCat.get(s.id))),
     exp.length ? null : el('p', { class: 'muted' }, 'Noch keine Ausgaben in diesem Monat.'));
 }
@@ -1061,6 +1090,7 @@ function viewHistory() {
   draw();
 
   return el('div', {},
+    el('div', { class: 'hist-top' },
     monthNav(),
     monthSum,
     el('button', { type: 'button', class: 'import-btn', onclick: () => csvInput.click() },
@@ -1071,7 +1101,7 @@ function viewHistory() {
       el('span', {}, 'Kontoauszug importieren')),
     el('div', { class: 'pills' }, modeBox),
     el('div', { class: 'filters' }, q, catSel),
-    banner,
+    banner),
     list);
 }
 
@@ -1591,8 +1621,9 @@ function viewSettings() {
   const group = settingsGroup && SETTINGS_GROUPS[settingsGroup];
   if (group) {
     return el('div', {},
-      el('button', { type: 'button', class: 'set-back', onclick: () => closeGroup() }, '← Einstellungen'),
-      el('h2', {}, group.title),
+      el('div', { class: 'sub-head' },
+        el('button', { type: 'button', class: 'back-big', 'aria-label': 'Zurück zu Einstellungen', onclick: () => closeGroup() }, '‹'),
+        el('h2', {}, group.title)),
       el('div', { class: 'tiles' }, ...group.tiles()));
   }
   const row = (key) => {
@@ -1600,8 +1631,7 @@ function viewSettings() {
     return el('button', { type: 'button', class: 'set-row', onclick: () => openGroup(key) },
       el('div', { class: 'set-txt' },
         el('div', { class: 'set-title' }, g.title),
-        el('div', { class: 'set-sub' }, g.sub)),
-      el('span', { class: 'set-chev', 'aria-hidden': 'true' }, '›'));
+        el('div', { class: 'set-sub' }, g.sub)));
   };
   return el('div', {},
     el('h2', {}, 'Einstellungen'),
@@ -1676,6 +1706,7 @@ function themeSection() {
 function applyTheme(v) {
   if (v === 'auto') delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = v;
+  syncBarColor();
 }
 
 function syncSection() {
@@ -1837,6 +1868,10 @@ function recurrenceFields(init) {
 }
 
 /** Neue Buchung: Schritt 1 Betrag, Schritt 2 Details. Bearbeiten zeigt beides untereinander auf einer Tafel. */
+/** Beschriftete Gruppe: Abstand zwischen Überschrift und Feld ist überall gleich. */
+const fgroup = (label, ...kids) => el('div', { class: 'fgroup' },
+  label ? el('div', { class: 'label' }, label) : null, ...kids);
+
 function openEntryWizard(presetFixed, existing) {
   const isEdit = !!existing;
   const table = isEdit ? existing.table : null;
@@ -1855,7 +1890,7 @@ function openEntryWizard(presetFixed, existing) {
     : { startYm: currentYm, day: todayDay() });
   const accountSel = el('select', { class: 'input', ...LOCK },
     ...live('accounts').map(x => el('option', { value: x.id }, x.name)));
-  const accountRow = el('div', {}, el('div', { class: 'label' }, 'Konto'), accountSel);
+  const accountRow = fgroup('Konto', accountSel);
   const display = el('div', { class: 'amt-display' });
   const hint = el('div', { class: 'small muted' });
   const weiter = el('button', { type: 'button', class: 'primary wide', onclick: () => {
@@ -1866,12 +1901,12 @@ function openEntryWizard(presetFixed, existing) {
   const kindBox = el('div', {});
   const pill = el('button', { type: 'button', class: 'wiz-pill', onclick: () => goStep(1) });
   const grid = el('div', { class: 'wiz-cats' });
-  const methodBox = el('div', {});
-  const artBox = el('div', {});
-  const dateRow = el('div', {}, el('div', { class: 'label' }, 'Datum'), dateInput);
+  const methodBox = el('div', { class: 'fgroup' });
+  const artBox = el('div', { class: 'fgroup' });
+  const dateRow = fgroup('Datum', dateInput);
   const fixedRow = el('div', {}, recFields.node);
   const saveBtn = el('button', { type: 'button', class: 'primary wide' }, isEdit ? 'Speichern' : 'Eintrag speichern');
-  const delBtn = isEdit ? el('button', { type: 'button', class: 'wide', onclick: () => {
+  const delBtn = isEdit ? el('button', { type: 'button', class: 'primary wide danger', onclick: () => {
     const q = fixed ? 'Diese Fixkosten dauerhaft entfernen?' : 'Eintrag löschen?';
     if (confirm(q)) { dlg.close(); remove(table, rec.id); }
   } }, fixed ? 'Fixkosten löschen' : 'Eintrag löschen') : null;
@@ -1920,6 +1955,7 @@ function openEntryWizard(presetFixed, existing) {
       categoryId = null;
       method = kind === 'income' ? 'transfer' : 'card';
       paintMethod();
+      accountSel.value = methodAccountId(method);
       paintGrid();
       paintPill();
       validate();
@@ -1944,7 +1980,7 @@ function openEntryWizard(presetFixed, existing) {
     if (!options.some(o => o[0] === method)) method = options[0][0];
     methodBox.replaceChildren(
       el('div', { class: 'label' }, kind === 'income' ? 'Eingang über' : 'Bezahlt mit'),
-      segControl(options, method, v => { method = v; accountSel.value = defaultAccountId(method); }));
+      segControl(options, method, v => { method = v; accountSel.value = methodAccountId(method); }));
   }
 
   function paintArt() {
@@ -2018,38 +2054,35 @@ function openEntryWizard(presetFixed, existing) {
 
   const step2 = el('div', { class: 'wiz-step' },
     el('div', { class: 'wiz-head' },
-      el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: () => goStep(1) }, '←'),
+      el('button', { type: 'button', class: 'back-big', 'aria-label': 'Zurück', onclick: () => goStep(1) }, '‹'),
       el('div', { class: 'wiz-title' }, el('h2', {}, 'Details wählen'), el('span', { class: 'wiz-badge' }, '2/2')),
       el('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Schließen', onclick: () => dlg.close() }, '✕')),
     pill,
     artBox,
-    el('div', { class: 'label' }, 'Kategorie oder Einnahmequelle'),
-    grid,
+    fgroup('Kategorie oder Einnahmequelle', grid),
     methodBox,
     accountRow,
     dateRow,
     fixedRow,
-    el('div', { class: 'label' }, 'Notiz'),
-    noteInput,
+    fgroup('Notiz', noteInput),
     saveBtn);
 
-  // Bearbeiten: alles untereinander auf einer Tafel
-  const editStack = el('div', { class: 'wiz-step edit-stack' },
+  // Bearbeiten: alles untereinander auf einer Tafel. Nur im Bearbeiten-Modus gebaut,
+  // sonst würden die Felder der Schritte herausgerissen.
+  const editStack = isEdit ? el('div', { class: 'wiz-step edit-stack' },
     el('h2', {}, fixed ? 'Fixkosten bearbeiten' : 'Eintrag bearbeiten'),
     kindBox,
     display,
     hint,
     keypad,
-    el('div', { class: 'label' }, 'Kategorie oder Einnahmequelle'),
-    grid,
+    fgroup('Kategorie oder Einnahmequelle', grid),
     methodBox,
     accountRow,
     dateRow,
     fixedRow,
-    el('div', { class: 'label' }, 'Notiz'),
-    noteInput,
+    fgroup('Notiz', noteInput),
     delBtn,
-    saveBtn);
+    saveBtn) : null;
 
   const dlg = el('dialog', { class: 'sheet wizard' + (isEdit ? ' is-edit' : '') },
     ...(isEdit ? [editStack] : [step1, step2]));
@@ -2062,7 +2095,7 @@ function openEntryWizard(presetFixed, existing) {
   paintGrid();
   paintPill();
   paintMode();
-  accountSel.value = isEdit && rec.accountId ? rec.accountId : defaultAccountId(method);
+  accountSel.value = isEdit && rec.accountId ? rec.accountId : methodAccountId(method);
   if (!isEdit) goStep(1);
   showDialog(dlg);
 }
@@ -3015,13 +3048,15 @@ function currentAccent() {
   } catch (e) { return ''; }
 }
 
-function setBarColor(hex) {
+/** Systemleisten oben und unten: schwarz im Dunkelmodus, weiß im Hellmodus. Nicht einstellbar. */
+function syncBarColor() {
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute('content', hex || '#4caf50');
+  const t = document.documentElement.dataset.theme;
+  const dark = t === 'dark' || (t !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  if (meta) meta.setAttribute('content', dark ? '#000000' : '#ffffff');
 }
 
 function applyAccent(hex) {
-  setBarColor(hex);
   try {
     if (hex) localStorage.setItem(ACCENT_KEY, hex);
     else localStorage.removeItem(ACCENT_KEY);
@@ -3058,6 +3093,8 @@ function accentSection() {
 function init() {
   try { applyTheme(localStorage.getItem(THEME_KEY) || 'auto'); } catch (e) { /* Standard */ }
   applyAccent(currentAccent());
+  syncBarColor();
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncBarColor);
 
   document.querySelectorAll('nav button[data-tab]').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
   document.getElementById('fab').addEventListener('click', () => {
