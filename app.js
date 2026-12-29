@@ -196,7 +196,7 @@ const OLD_ICON_MAP = {
   '🧾': 'receipt',
 };
 const ICONS = Object.keys(ICON_SVG);
-const APP_VERSION = 'v21';
+const APP_VERSION = 'v22';
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const ACCOUNT_TYPES = { giro: 'Girokonto', tagesgeld: 'Tagesgeld', depot: 'Depot', bargeld: 'Bargeld' };
 const METHOD_LABELS = { card: 'Karte', cash: 'Bar', transfer: 'Überweisung' };
@@ -383,7 +383,10 @@ function mergeIncoming(ch) {
   const local = findRec(ch.table, ch.id);
   if (local) {
     if (local._dirty && local.updatedAt >= ch.updatedAt) return;
-    Object.assign(local, ch.data, { updatedAt: ch.updatedAt, deleted: ch.deleted, _dirty: false });
+    const data = { ...ch.data };
+    // Ein Gerät ohne Symbol darf ein vorhandenes Kategorie-Symbol nicht wieder entfernen
+    if (ch.table === 'categories' && !data.icon && local.icon) delete data.icon;
+    Object.assign(local, data, { updatedAt: ch.updatedAt, deleted: ch.deleted, _dirty: false });
   } else {
     state[ch.table].push({ ...ch.data, id: ch.id, updatedAt: ch.updatedAt, deleted: ch.deleted, _dirty: false });
   }
